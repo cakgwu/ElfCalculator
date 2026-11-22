@@ -1,4 +1,4 @@
-# ElfCalculator V1.1
+# ElfCalculator V1.2
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. No third-party packages.
@@ -58,17 +58,16 @@ Each builder grows a shared value pool on a 48-register machine:
 
 1. **Quick hits.** Any remaining target one instruction away is emitted at once. An incremental one-step closure (R1) is kept for O(1) lookups.
 2. **Two-step.** `t = y op c`, with `y` one step away and `c` in a register (or `y+y`, `y*y`).
-3. **Backward beam search.** Peel `t = q·B ± r` until `q` is cheap. Moves:
-   - `B` = any register value (multiply).
-   - `B` = 2 by doubling (`acc+acc`).
-   - `B` = small divisor one step away.
-   - `q·q ± r` (squaring).
-   - Remainder `r` must be in a register or one step away.
-   - The plan is then replayed forward.
-4. **Target order.** `cheap` (lowest estimated cost first), `asc`, `desc` or `random`.
-5. **Seeds.** Optional `gcd` seed (build the gcd of the targets first). Optional digit `kit` (build 1..k first so remainders become one-step values).
-6. **Register allocation.** LRU. Values the current plan still needs are protected.
-7. **Prune.** Drop any instruction whose removal keeps the program valid. Every removal is checked by full replay.
+3. **Three-step closer.** `t = u op w`, with `u` and `w` each in a register or one step away.
+4. **Backward beam search.** Reduce `t` until what is left is cheap. Moves:
+   - Quotient: `t = q·B ± r`, child `q`. `B` = register value, 2 (doubling), small one-step divisor, or `q` itself (squaring). `r` must be cheap.
+   - Residual (near-product): `t = X·y ± r` or `t = A ± r`, child `r`. `X` in a register; `y`, `A` in a register or one step away. Removes many digits per step on large targets.
+   - The plan is replayed forward.
+5. **Tree split.** For targets ≥ 10^6: `t = q·B ± r` with `B` a mid-sized register value. `q` and `r` are built independently (recursively). Used when the estimate beats the beam plan.
+6. **Target order.** `cheap` (lowest estimated cost first), `asc`, `desc` or `random`.
+7. **Seeds.** Optional `gcd` seed (build the gcd of the targets first). Optional digit `kit` (build 1..k first so remainders become one-step values).
+8. **Register allocation.** LRU. Values the current plan still needs are protected.
+9. **Prune.** Drop any instruction whose removal keeps the program valid. Every removal is checked by full replay.
 
 ## 5. Project layout
 
@@ -91,9 +90,10 @@ submissions/         submission.csv
 
 - `--seconds`. Budget per puzzle. At least one full variant always runs, so slow puzzles can exceed it.
 - `BASE_VARIANTS` and `random_variant()` in `elfcalc/optimize.py`. Policy, `beam_width`, `weight` (beam heuristic), `gcd_seed`, `kit`.
-- `div_scan` in `Builder`. Divisor scan range for factor moves (default 64).
+- `Builder` options: `div_scan` (divisor scan, 64), `residual` (near-product moves, on), `res_weight` (0.6), `split` / `split_min` / `split_tries` (tree split, on / 10^6 / 12), `closer3` (on), `keep_targets` (evict built targets last, off).
 
 ## 7. Version history
 
 - **V1.0** – Initial release. Validator, best store, portfolio builder (quick hits, two-step, backward beam with multiply/double/square/divisor moves, gcd and digit-kit seeds), pruning, CLI, PyCharm run configurations, tests.
 - **V1.1** – Windows fix: store save retries when Defender/PyCharm briefly locks `best_programs.json` (WinError 5/32), then falls back to a direct write. `results/`, `submissions/`, `data/` created automatically. `validate` explains a missing submission file.
+- **V1.2** – Tuned on the real practice data. Near-product residual moves, tree split for large targets, three-step closer, new portfolio defaults (digit kit 16). Practice set, one variant per puzzle: 63,633 → 42,136 (−34%).

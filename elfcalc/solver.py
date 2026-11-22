@@ -11,6 +11,7 @@ import math
 import random
 from math import gcd
 from functools import reduce
+from bisect import bisect_left
 
 from .machine import Machine
 
@@ -21,9 +22,12 @@ class BuildError(Exception):
 
 class Builder:
     def __init__(self, puzzle, beam_width=8, weight=1.5, max_depth=200, policy="cheap",
-                 gcd_seed=False, rng=None, scan_limit=48, kit=0, div_scan=64):
+                 gcd_seed=False, rng=None, scan_limit=48, kit=0, div_scan=64, residual=True, res_weight=0.6, closer3=True,
+                 split=True, split_min=10 ** 6, split_tries=12, split_margin=0,
+                 keep_targets=False):
         self.p = puzzle
         self.m = Machine(puzzle)
+        self.m.keep_targets = keep_targets
         self.W = beam_width
         self.weight = weight
         self.max_depth = max_depth
@@ -33,6 +37,15 @@ class Builder:
         self.scan_limit = scan_limit
         self.kit = kit
         self.div_scan = div_scan
+        self.residual = residual
+        self.res_weight = res_weight
+        self._cidx = None
+        self._use3 = False
+        self.closer3 = closer3
+        self.split = split
+        self.split_min = split_min
+        self.split_tries = split_tries
+        self.split_margin = split_margin
 
     # ---------------------------------------------------------------- plan
     def term_cost(self, x):
@@ -45,8 +58,53 @@ class Builder:
             return 2
         return None
 
+    def three_step(self, t):
+        """t = u op w with u, w each in the pool or one step away (<= 3 instr)."""
+        vals, cost = self.cheap_index()
+        limit = self.m.limit
+        for u in vals:
+            if u >= t:
+                w = u - t
+                if w in cost:
+                    return ("-", u, w)
+                if u % t == 0 and u // t in cost:
+                    return ("/", u, u // t)
+                continue
+            w = t - u
+            if w in cost:
+                return ("+", u, w)
+            if t % u == 0 and t // u in cost:
+                return ("*", u, t // u)
+            if t * u <= limit and t * u in cost:
+                return ("/", t * u, u)
+        return None
+
+    def cheap_index(self):
+        """Sorted list of values in the pool (cost 0) or one step away (cost 1).
+        Cached until the program changes."""
+        m = self.m
+        key = len(m.program)
+        if self._cidx is not None and self._cidx[0] == key:
+            return self._cidx[1], self._cidx[2]
+        cost = {}
+        w = m.pool
+        for val, (_, a, b) in m.r1.items():
+            if a in w and b in w:
+                cost[val] = 1
+        for val in w:
+            cost[val] = 0
+        vals = sorted(cost)
+        self._cidx = (key, vals, cost)
+        return vals, cost
+
     def plan(self, v, width=None):
-        """Backward beam search. Returns (cost, base, steps) - steps applied in reverse."""
+        """Backward beam search. Returns (cost, base, steps) - steps applied in reverse.
+
+        Node x is reduced by
+          quotient moves  x = q*B +/- r   (child q; r must be cheap)
+          residual moves  x = p +/- r     (child r) with p = A (cheap) or p = X*y
+                          (X in pool, y cheap) - the near-product move.
+        """
         m = self.m
         width = width or self.W
         limit = m.limit
@@ -54,9 +112,21 @@ class Builder:
         maxb = max(pool + [3])
         lnb = math.log(maxb)
         wgt = self.weight
+        rw = self.res_weight
+        cvals, ccost = self.cheap_index()
+        ncv = len(cvals)
 
         def h(q):
-            return 0.0 if q in m.pool else wgt * math.log(q) / lnb
+            if q in m.pool:
+                return 0.0
+            return min(wgt * math.log(q) / lnb, rw * math.log10(q))
+
+        def near(t):
+            i = bisect_left(cvals, t)
+            if i < ncv:
+                yield cvals[i]
+            if i > 0:
+                yield cvals[i - 1]
 
         best = None
         frontier = [(0, v, ())]
@@ -94,6 +164,31 @@ class Builder:
                     children.append(("sq", 0, s, x - s * s, "+"))
                     if (s + 1) * (s + 1) <= limit and (s + 1) * (s + 1) != x:
                         children.append(("sq", 0, s + 1, (s + 1) * (s + 1) - x, "-"))
+                # residual moves (child = remainder r)
+                if self.residual:
+                    res = []
+                    for A in near(x):
+                        if A != x and abs(x - A) < x:
+                            res.append((abs(x - A), ccost[A] + 1, ("rsum", A, 0, "-" if A > x else "+")))
+                    for X in pool:
+                        if X * X > x * 4 and X > x:
+                            continue
+                        for y in near(x // X):
+                            for yy in (y,):
+                                p = X * yy
+                                if yy < 2 or p > limit or p == x:
+                                    continue
+                                r = abs(x - p)
+                                if r >= x:
+                                    continue
+                                res.append((r, ccost[yy] + 2, ("res", X, yy, "-" if p > x else "+")))
+                    for r, c, step in res:
+                        ng = g + c
+                        if best is not None and ng >= best[0]:
+                            continue
+                        old = cand.get(r)
+                        if old is None or ng < old[1]:
+                            cand[r] = (ng + h(r), ng, r, steps + (step,))
                 for kind, B, q, rr, sign in children:
                     if q < 2 or q >= x:
                         continue
@@ -150,18 +245,132 @@ class Builder:
             finally:
                 self._unprotect(added)
             return
-        _, base, steps = self.plan(v)
+        if self.closer3:
+            t3 = self.three_step(v)
+            if t3 is not None:
+                op, u, w = t3
+                extra = []
+                for z in (u, w):
+                    e = None if m.has(z) else m.one_step(z)
+                    if e:
+                        extra += [e[1], e[2]]
+                added = self._protect([z for z in [u, w] + extra if m.has(z)])
+                try:
+                    for z in (u, w):
+                        if not m.has(z):
+                            self.build(z, depth + 1)
+                        if z not in m.protected:
+                            m.protected.add(z)
+                            added.append(z)
+                    m.emit(op, u, w)
+                finally:
+                    self._unprotect(added)
+                return
+        self._use3 = self.closer3
+        try:
+            cost, base, steps = self.plan(v)
+        finally:
+            self._use3 = False
+        if self.split and depth < 4 and v > self.split_min:
+            sp = self.best_split(v, cost)
+            if sp is not None:
+                self.build_split(v, sp, depth)
+                return
         self.replay(base, steps, depth)
+
+    def best_split(self, v, chain_cost):
+        """Tree move v = q*B +/- r (B in pool): q and r are built independently.
+        Returns (B, q, r, sign) if the estimate beats the chain plan."""
+        m = self.m
+        lv = math.log(v)
+        cands = [B for B in m.pool if B >= 2 and 0.25 * lv <= math.log(B) <= 0.75 * lv]
+        if not cands:
+            return None
+        cands.sort(key=lambda B: abs(math.log(B) - 0.5 * lv))
+        best = None
+        for B in cands[:self.split_tries]:
+            q, r = divmod(v, B)
+            opts = [(q, r, "+")]
+            if r and (q + 1) * B <= m.limit:
+                opts.append((q + 1, B - r, "-"))
+            for qq, rr, sign in opts:
+                try:
+                    c = 1 + self.est(qq) + (self.est(rr) + 1 if rr else 0)
+                except BuildError:
+                    continue
+                if c < chain_cost - self.split_margin and (best is None or c < best[0]):
+                    best = (c, B, qq, rr, sign)
+        return None if best is None else best[1:]
+
+    def est(self, x):
+        if self.m.has(x):
+            return 0
+        t = self.term_cost(x)
+        if t is not None:
+            return t
+        return self.plan(x, width=max(2, self.W // 2))[0]
+
+    def build_split(self, v, sp, depth):
+        m = self.m
+        B, q, r, sign = sp
+        added = self._protect([B])
+        try:
+            self.build(q, depth + 1)
+            m.protected.add(q)
+            if r:
+                self.build(r, depth + 1)
+                m.protected.add(r)
+            for z in (B,):
+                if not m.has(z):
+                    self.build(z, depth + 1)
+            if not m.has(q):
+                self.build(q, depth + 1)
+            p = m.emit("*", q, B)
+            if r:
+                if not m.has(r):
+                    m.protected.add(p)
+                    self.build(r, depth + 1)
+                m.emit(sign, p, r)
+        finally:
+            for z in (q, r):
+                if z not in added:
+                    m.protected.discard(z)
+            self._unprotect(added)
 
     def replay(self, base, steps, depth=0):
         m = self.m
-        keep = [base] + [s[1] for s in steps if s[0] == "mul"] + [s[2] for s in steps if s[2]]
-        added = self._protect([k for k in keep if m.has(k)])
+        keep = [base] + [s[1] for s in steps if s[0] in ("mul", "res", "rsum")] \
+            + [s[2] for s in steps if s[2]]
+        extra = []
+        for k in keep:  # also keep the operands of one-step values we will build
+            if not m.has(k):
+                e = m.one_step(k)
+                if e is not None:
+                    extra += [e[1], e[2]]
+        added = self._protect([k for k in keep + extra if m.has(k)])
         try:
             self.build(base, depth + 1)
             acc = base
             for kind, B, rr, sign in reversed(steps):
                 m.protected.add(acc)
+                if kind in ("res", "rsum"):
+                    if kind == "res":
+                        for z in (B, rr):
+                            if not m.has(z):
+                                self.build(z, depth + 1)
+                        p = m.emit("*", B, rr)
+                    else:
+                        if not m.has(B):
+                            self.build(B, depth + 1)
+                        p = B
+                    m.protected.add(p)
+                    nxt = m.emit(sign, p, acc)
+                    if p not in added:
+                        m.protected.discard(p)
+                    if acc not in added:
+                        m.protected.discard(acc)
+                    acc = nxt
+                    continue
                 if rr and not m.has(rr):
                     self.build(rr, depth + 1)
                 if kind in ("mul", "mulb"):

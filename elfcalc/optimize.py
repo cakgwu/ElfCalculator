@@ -6,14 +6,14 @@ from .solver import Builder, BuildError
 from .validator import is_valid
 
 BASE_VARIANTS = [
-    dict(policy="cheap", beam_width=8, weight=1.5, gcd_seed=False, kit=0),
-    dict(policy="cheap", beam_width=8, weight=1.5, gcd_seed=True, kit=0),
-    dict(policy="cheap", beam_width=16, weight=1.5, gcd_seed=False, kit=12),
-    dict(policy="cheap", beam_width=16, weight=1.5, gcd_seed=False, kit=24),
-    dict(policy="asc", beam_width=8, weight=1.5, gcd_seed=False, kit=0),
-    dict(policy="desc", beam_width=8, weight=1.5, gcd_seed=False, kit=0),
-    dict(policy="cheap", beam_width=16, weight=1.2, gcd_seed=False, kit=0),
-    dict(policy="cheap", beam_width=4, weight=2.0, gcd_seed=False, kit=0),
+    dict(policy="cheap", beam_width=8, kit=16),
+    dict(policy="cheap", beam_width=8, kit=8),
+    dict(policy="cheap", beam_width=8, kit=0),
+    dict(policy="cheap", beam_width=12, kit=16, gcd_seed=True),
+    dict(policy="asc", beam_width=8, kit=16),
+    dict(policy="desc", beam_width=8, kit=16),
+    dict(policy="cheap", beam_width=16, kit=24),
+    dict(policy="cheap", beam_width=8, kit=16, split=False),
 ]
 
 
@@ -36,11 +36,15 @@ def prune(puzzle, program, max_passes=3):
 
 def random_variant(rng):
     return dict(
-        policy=rng.choice(["cheap", "cheap", "random", "asc", "desc"]),
-        beam_width=rng.choice([3, 4, 6, 8, 12, 16, 24]),
-        weight=rng.uniform(0.8, 2.5),
-        gcd_seed=rng.random() < 0.3,
-        kit=rng.choice([0, 0, 4, 8, 12, 16, 20, 24, 32]),
+        policy=rng.choice(["cheap", "cheap", "cheap", "random", "asc", "desc"]),
+        beam_width=rng.choice([4, 6, 8, 12, 16]),
+        weight=rng.uniform(1.0, 2.2),
+        res_weight=rng.uniform(0.4, 0.9),
+        gcd_seed=rng.random() < 0.2,
+        kit=rng.choice([0, 4, 8, 12, 16, 16, 20, 24]),
+        split=rng.random() < 0.85,
+        split_tries=rng.choice([6, 12, 24]),
+        keep_targets=rng.random() < 0.15,
     )
 
 

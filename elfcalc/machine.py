@@ -24,6 +24,9 @@ class Machine:
             for b in pool:
                 self._add_pair(a, b)
         self.remaining = set(puzzle.targets) - set(puzzle.starting_values)
+        self.sticky = set()      # values evicted last (e.g. built targets)
+        self.keep_targets = False
+        self._targets = set(puzzle.targets)
 
     # ---------------------------------------------------------------- pool
     @property
@@ -145,7 +148,8 @@ class Machine:
             dup = len(self.where[v]) > 1
             locked = (v in keep or v in self.protected) and not dup
             # prefer: duplicates, unlocked, non-remaining-target... then LRU
-            key = (locked, not dup, self.stamp[d])
+            sticky = self.keep_targets and (v in self._targets or v in self.sticky)
+            key = (locked, not dup, sticky, self.stamp[d])
             if best_key is None or key < best_key:
                 best, best_key = d, key
         return best
