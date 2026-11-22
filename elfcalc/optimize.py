@@ -3,18 +3,30 @@ import random
 import time
 
 from .solver import Builder, BuildError
+from .structure import find_hubs
 from .validator import is_valid
 
 BASE_VARIANTS = [
+    dict(policy="cheap", beam_width=8, kit="wide"),
+    dict(policy="cheap", beam_width=8, kit="wide2"),
+    dict(policy="cheap", beam_width=8, kit="pow2"),
     dict(policy="cheap", beam_width=8, kit=16),
+    dict(policy="cheap", beam_width=12, kit="wide", gcd_seed=True),
     dict(policy="cheap", beam_width=8, kit=8),
+    dict(policy="asc", beam_width=8, kit="wide"),
+    dict(policy="desc", beam_width=8, kit="wide"),
+    dict(policy="cheap", beam_width=16, kit="wide3"),
     dict(policy="cheap", beam_width=8, kit=0),
-    dict(policy="cheap", beam_width=12, kit=16, gcd_seed=True),
-    dict(policy="asc", beam_width=8, kit=16),
-    dict(policy="desc", beam_width=8, kit=16),
-    dict(policy="cheap", beam_width=16, kit=24),
-    dict(policy="cheap", beam_width=8, kit=16, split=False),
+    dict(policy="cheap", beam_width=8, kit="wide", hubs="auto"),
+    dict(policy="cheap", beam_width=8, kit="wide2", hubs="auto2"),
+    dict(policy="cheap", beam_width=8, kit="wide", split=False),
 ]
+
+
+HUB_SETTINGS = {
+    "auto": dict(kmax=256, tol=2000, min_cover=3),
+    "auto2": dict(kmax=64, tol=500, min_cover=2, max_hubs=10),
+}
 
 
 def prune(puzzle, program, max_passes=3):
@@ -41,10 +53,11 @@ def random_variant(rng):
         weight=rng.uniform(1.0, 2.2),
         res_weight=rng.uniform(0.4, 0.9),
         gcd_seed=rng.random() < 0.2,
-        kit=rng.choice([0, 4, 8, 12, 16, 16, 20, 24]),
+        kit=rng.choice([0, 8, 16, "wide", "wide", "wide2", "wide2", "wide3", "wide4", "pow2", "dec", "sq"]),
         split=rng.random() < 0.85,
         split_tries=rng.choice([6, 12, 24]),
         keep_targets=rng.random() < 0.15,
+        hubs=rng.choice([None, None, "auto", "auto2"]),
     )
 
 
@@ -54,6 +67,7 @@ def solve_puzzle(puzzle, time_limit=5.0, seed=0, max_variants=None, incumbent=No
     t0 = time.time()
     best = incumbent if incumbent is not None and is_valid(puzzle, incumbent) else None
     tried, failures, wins = 0, 0, []
+    hub_cache = {}
     k = 0
     while True:
         if max_variants is not None and tried >= max_variants:
@@ -63,6 +77,14 @@ def solve_puzzle(puzzle, time_limit=5.0, seed=0, max_variants=None, incumbent=No
         params = BASE_VARIANTS[k] if k < len(BASE_VARIANTS) else random_variant(rng)
         k += 1
         tried += 1
+        params = dict(params)
+        hk = params.pop("hubs", None)
+        if hk:
+            if hk not in hub_cache:
+                hub_cache[hk] = find_hubs(puzzle, **HUB_SETTINGS[hk])
+            params["hubs"] = hub_cache[hk]
+            if not params["hubs"]:
+                continue
         try:
             b = Builder(puzzle, rng=random.Random(rng.random()), **params)
             prog = b.solve()

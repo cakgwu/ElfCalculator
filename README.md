@@ -1,4 +1,4 @@
-# ElfCalculator V1.2
+# ElfCalculator V1.3
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. No third-party packages.
@@ -41,6 +41,7 @@ The run configurations appear in the PyCharm toolbar:
 ## 3. Workflow
 
 1. **First pass.** `solve --seconds 5`. Uses all cores but one (`--workers` to change). Writes `submissions/submission.csv`.
+   `--seconds` is the *average* budget: each puzzle gets time in proportion to its current program length (0.25×–6×). Big puzzles, where the instructions are, get more. `--flat` restores equal time.
 2. **Validate.** `validate` replays every program under the official rules. Upload only after `VALID`.
 3. **Improve.** `solve --worst 100 --seconds 30 --seed N`. Targets the puzzles furthest from their lower bound. Change `--seed` each run to explore new random variants.
 4. **Merge.** `merge other.csv ...` folds in programs from any other submission. The shorter valid program wins per puzzle.
@@ -65,7 +66,8 @@ Each builder grows a shared value pool on a 48-register machine:
    - The plan is replayed forward.
 5. **Tree split.** For targets ≥ 10^6: `t = q·B ± r` with `B` a mid-sized register value. `q` and `r` are built independently (recursively). Used when the estimate beats the beam plan.
 6. **Target order.** `cheap` (lowest estimated cost first), `asc`, `desc` or `random`.
-7. **Seeds.** Optional `gcd` seed (build the gcd of the targets first). Optional digit `kit` (build 1..k first so remainders become one-step values).
+7. **Seeds.** Optional `gcd` seed (build the gcd of the targets first). Digit `kit`: small values built first so remainders become one-step values. Either `1..k` or a named spread-out kit (`wide`, `wide2`, `pow2`, …; default `wide` = 1..8 plus 10, 13, 17, 23, 31, 41, 53, 71, 97).
+   Optional `hubs` (`elfcalc/structure.py`): hidden values `H` that several targets are near-multiples of (`t ≈ k·H + e`), found from approximate common divisors and gcds. Built first, then reused.
 8. **Register allocation.** LRU. Values the current plan still needs are protected.
 9. **Prune.** Drop any instruction whose removal keeps the program valid. Every removal is checked by full replay.
 
@@ -90,10 +92,11 @@ submissions/         submission.csv
 
 - `--seconds`. Budget per puzzle. At least one full variant always runs, so slow puzzles can exceed it.
 - `BASE_VARIANTS` and `random_variant()` in `elfcalc/optimize.py`. Policy, `beam_width`, `weight` (beam heuristic), `gcd_seed`, `kit`.
-- `Builder` options: `div_scan` (divisor scan, 64), `residual` (near-product moves, on), `res_weight` (0.6), `split` / `split_min` / `split_tries` (tree split, on / 10^6 / 12), `closer3` (on), `keep_targets` (evict built targets last, off).
+- `Builder` options: `div_scan` (divisor scan, 64), `residual` (near-product moves, on), `res_weight` (0.6), `split` / `split_min` / `split_tries` (tree split, on / 10^6 / 12), `closer3` (on), `keep_targets` (evict built targets last, off), `wide_res` (u·w ± r near-products of two one-step values for x ≥ 10^10; off – slower, no gain measured), `hubs`.
 
 ## 7. Version history
 
 - **V1.0** – Initial release. Validator, best store, portfolio builder (quick hits, two-step, backward beam with multiply/double/square/divisor moves, gcd and digit-kit seeds), pruning, CLI, PyCharm run configurations, tests.
 - **V1.1** – Windows fix: store save retries when Defender/PyCharm briefly locks `best_programs.json` (WinError 5/32), then falls back to a direct write. `results/`, `submissions/`, `data/` created automatically. `validate` explains a missing submission file.
 - **V1.2** – Tuned on the real practice data. Near-product residual moves, tree split for large targets, three-step closer, new portfolio defaults (digit kit 16). Practice set, one variant per puzzle: 63,633 → 42,136 (−34%).
+- **V1.3** – Time budget scaled by puzzle size (`--flat` to disable); longest puzzles scheduled first. Spread-out digit kits (`wide` default: −3% instructions on hard families). Hidden-hub detection (`elfcalc/structure.py`) as portfolio variants. Optional wide residual move. Practice set at 2 s/puzzle: 41,789 → 41,384.

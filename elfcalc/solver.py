@@ -16,6 +16,18 @@ from bisect import bisect_left
 from .machine import Machine
 
 
+KITS = {
+    # named digit kits: chosen so one-step sums/products densely cover small values
+    "dec": list(range(1, 11)) + [20, 30, 40, 50, 60, 70, 80, 90, 100],
+    "pow2": list(range(1, 9)) + [16, 32, 64, 128, 256, 512],
+    "sq": list(range(1, 13)) + [24, 36, 48, 72, 96, 144],
+    "wide": list(range(1, 9)) + [10, 13, 17, 23, 31, 41, 53, 71, 97],
+    "wide2": list(range(1, 7)) + [9, 13, 19, 28, 41, 60, 88, 129, 189, 277],
+    "wide3": list(range(1, 9)) + [11, 15, 21, 29, 40, 55, 76, 105, 145, 200, 276, 381],
+    "wide4": [1, 2, 3, 4, 5, 7, 10, 14, 20, 28, 40, 56, 80, 113, 160, 226, 320],
+}
+
+
 class BuildError(Exception):
     pass
 
@@ -24,7 +36,8 @@ class Builder:
     def __init__(self, puzzle, beam_width=8, weight=1.5, max_depth=200, policy="cheap",
                  gcd_seed=False, rng=None, scan_limit=48, kit=0, div_scan=64, residual=True, res_weight=0.6, closer3=True,
                  split=True, split_min=10 ** 6, split_tries=12, split_margin=0,
-                 keep_targets=False):
+                 keep_targets=False, hubs=None, wide_res=False, wide_min=10 ** 10,
+                 wide_keep=6):
         self.p = puzzle
         self.m = Machine(puzzle)
         self.m.keep_targets = keep_targets
@@ -40,6 +53,10 @@ class Builder:
         self.residual = residual
         self.res_weight = res_weight
         self._cidx = None
+        self.hubs = list(hubs or [])
+        self.wide_res = wide_res
+        self.wide_min = wide_min
+        self.wide_keep = wide_keep
         self._use3 = False
         self.closer3 = closer3
         self.split = split
@@ -182,6 +199,21 @@ class Builder:
                                 if r >= x:
                                     continue
                                 res.append((r, ccost[yy] + 2, ("res", X, yy, "-" if p > x else "+")))
+                    if self.wide_res and x >= self.wide_min:
+                        wide = []
+                        for u in cvals:
+                            if u < 2 or u * u > x:
+                                continue
+                            for w2 in near(x // u):
+                                p = u * w2
+                                if w2 < 2 or p > limit or p == x:
+                                    continue
+                                c = ccost[u] + ccost[w2] + 2
+                                if u in m.pool or w2 in m.pool:
+                                    continue  # already covered by the X*y move
+                                wide.append((abs(x - p), c, ("res2", u, w2, "-" if p > x else "+")))
+                        wide.sort()
+                        res.extend(wide[:self.wide_keep])
                     for r, c, step in res:
                         ng = g + c
                         if best is not None and ng >= best[0]:
@@ -339,7 +371,7 @@ class Builder:
 
     def replay(self, base, steps, depth=0):
         m = self.m
-        keep = [base] + [s[1] for s in steps if s[0] in ("mul", "res", "rsum")] \
+        keep = [base] + [s[1] for s in steps if s[0] in ("mul", "res", "res2", "rsum")] \
             + [s[2] for s in steps if s[2]]
         extra = []
         for k in keep:  # also keep the operands of one-step values we will build
@@ -353,8 +385,8 @@ class Builder:
             acc = base
             for kind, B, rr, sign in reversed(steps):
                 m.protected.add(acc)
-                if kind in ("res", "rsum"):
-                    if kind == "res":
+                if kind in ("res", "res2", "rsum"):
+                    if kind in ("res", "res2"):
                         for z in (B, rr):
                             if not m.has(z):
                                 self.build(z, depth + 1)
@@ -424,12 +456,12 @@ class Builder:
         """Seed small values 1..k so that remainders/digits become one-step values.
         Pays ~k instructions up front; worth it when many large targets remain."""
         m = self.m
-        if k <= 0 or k > m.limit:
-            return
-        for x in range(1, k + 1):
+        vals = KITS[k] if isinstance(k, str) else list(range(1, k + 1))
+        vals = [x for x in vals if x <= m.limit]
+        for x in vals:
             if not m.has(x):
                 self.build(x)
-        self._protect(list(range(1, k + 1)))  # kit values stay resident
+        self._protect(vals)  # kit values stay resident
 
     def solve(self):
         m = self.m
@@ -439,6 +471,11 @@ class Builder:
                 self.build(g)
         if self.kit:
             self.build_kit(self.kit)
+        for H in sorted(self.hubs):
+            if m.remaining and not m.has(H):
+                self.build(H)
+        if self.hubs:
+            self._protect([H for H in self.hubs if m.has(H)])
         while m.remaining:
             progress = True
             while progress and m.remaining:

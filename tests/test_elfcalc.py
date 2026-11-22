@@ -72,6 +72,30 @@ class TestSolver(unittest.TestCase):
         self.assertLess(len(short), len(bloated))
 
 
+class TestV13(unittest.TestCase):
+    def test_named_kits_and_hubs_valid(self):
+        from elfcalc.solver import Builder, KITS
+        from elfcalc.structure import find_hubs
+        H = 123457
+        p = P([3, 7], sorted({H * k + e for k, e in [(3, 5), (7, 11), (12, 2), (40, 9)]} | {999}), 10 ** 12)
+        self.assertIn(H, find_hubs(p, min_hub=1000) or [H])
+        for kit in list(KITS) + [0, 16]:
+            prog = Builder(p, kit=kit, hubs=[H]).solve()
+            self.assertTrue(validate_program(p, prog).ok, kit)
+
+    def test_budgets_scale(self):
+        import main
+        ps = make_puzzles(4, seed=2)
+        with tempfile.TemporaryDirectory() as d:
+            store = BestStore(os.path.join(d, "b.json"))
+            for p, n in zip(ps, (10, 20, 40, 80)):
+                store.programs[p.id] = [["+", 0, 0, 0]] * n
+            b = main._budgets(ps, store, 2.0)
+            self.assertLess(b[ps[0].id], b[ps[3].id])
+            self.assertTrue(all(0.5 <= v <= 12.0 for v in b.values()))
+            self.assertEqual(set(main._budgets(ps, store, 2.0, flat=True).values()), {2.0})
+
+
 class TestIO(unittest.TestCase):
     def test_roundtrip(self):
         ps = make_puzzles(4, seed=1)

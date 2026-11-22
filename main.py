@@ -43,6 +43,24 @@ def _gap(store, p):
     return (len(cur) if cur is not None else 10 ** 9) - lb
 
 
+def _size(store, p):
+    cur = store.programs.get(p.id)
+    if cur is not None:
+        return len(cur)
+    return sum(max(1, len(str(t)) - 4) for t in p.missing)  # rough cost guess
+
+
+def _budgets(todo, store, seconds, flat=False, lo=0.25, hi=6.0):
+    """Split the total budget (seconds x puzzles) in proportion to puzzle size,
+    so big puzzles (where the instructions are) get more time."""
+    if flat or not todo:
+        return {p.id: seconds for p in todo}
+    sizes = {p.id: _size(store, p) for p in todo}
+    mean = sum(sizes.values()) / len(sizes)
+    return {pid: min(hi * seconds, max(lo * seconds, seconds * s / mean))
+            for pid, s in sizes.items()}
+
+
 def _export(puzzles, store, out, sample_path):
     programs = dict(store.programs)
     missing = [p.id for p in puzzles if p.id not in programs]
@@ -80,7 +98,9 @@ def cmd_solve(a):
     before = store.total(puzzles)
     print(f"ElfCalculator {__version__}: {len(todo)} puzzles, {a.seconds}s each, "
           f"{a.workers} worker(s), store total={before:,}")
-    jobs = [(p, a.seconds, a.seed, store.programs.get(p.id)) for p in todo]
+    budgets = _budgets(todo, store, a.seconds, a.flat)
+    jobs = [(p, budgets[p.id], a.seed, store.programs.get(p.id)) for p in todo]
+    jobs.sort(key=lambda j: -j[1])  # longest first keeps all workers busy
     by_id = {p.id: p for p in puzzles}
     t0, improved, done = time.time(), 0, 0
     pool = Pool(a.workers) if a.workers > 1 else None
@@ -201,6 +221,8 @@ def main(argv=None):
     s.add_argument("--worst", type=int, help="only the N puzzles with the largest gap to lower bound")
     s.add_argument("--limit", type=int, help="only the first N puzzles")
     s.add_argument("--no-export", action="store_true")
+    s.add_argument("--flat", action="store_true",
+                   help="same time for every puzzle (default: scaled by puzzle size)")
     s.set_defaults(fn=cmd_solve)
 
     s = sub.add_parser("validate")
