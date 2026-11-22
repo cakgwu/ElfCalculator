@@ -1,0 +1,98 @@
+import os
+import random
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from elfcalc.generator import make_puzzles  # noqa: E402
+from elfcalc.optimize import prune, solve_puzzle  # noqa: E402
+from elfcalc.puzzle import Puzzle, load_puzzles, save_puzzles  # noqa: E402
+from elfcalc.submission import (BestStore, load_submission, score_submission,  # noqa: E402
+                                write_submission)
+from elfcalc.validator import validate_program  # noqa: E402
+
+
+def P(starts, targets, limit=10 ** 18, regs=48):
+    return Puzzle("t", starts, targets, limit, regs)
+
+
+class TestValidator(unittest.TestCase):
+    def test_basic_ops(self):
+        p = P([3], [6, 9, 2, 1])
+        prog = [["+", 0, 0, 1], ["*", 0, 0, 2], ["-", 1, 0, 3], ["/", 3, 3, 4]]
+        # 6, 9, 3, then 3/3 = 1 ... 2 missing
+        self.assertFalse(validate_program(p, prog).ok)
+        prog.append(["+", 4, 4, 5])
+        self.assertTrue(validate_program(p, prog).ok)
+
+    def test_rules(self):
+        p = P([3, 5], [8])
+        self.assertFalse(validate_program(p, [["-", 0, 1, 2]]).ok)      # non-positive
+        self.assertFalse(validate_program(p, [["/", 1, 0, 2]]).ok)      # inexact
+        self.assertFalse(validate_program(p, [["+", 0, 2, 3]]).ok)      # undefined source
+        self.assertFalse(validate_program(p, [["+", 0, 1, 48]]).ok)     # bad register
+        self.assertFalse(validate_program(p, [["%", 0, 1, 2]]).ok)      # bad op
+        self.assertFalse(validate_program(p, [["+", True, 1, 2]]).ok)   # bool index
+        self.assertTrue(validate_program(p, [["+", 0, 1, 0]]).ok)       # dest == source ok
+        self.assertFalse(validate_program(P([3, 5], [8], limit=7), [["+", 0, 1, 2]]).ok)
+
+    def test_target_covered_once_is_enough(self):
+        p = P([2], [4])
+        self.assertTrue(validate_program(p, [["+", 0, 0, 0], ["+", 0, 0, 0]]).ok)
+
+
+class TestSolver(unittest.TestCase):
+    def test_synthetic_all_valid(self):
+        for p in make_puzzles(15, seed=7):
+            prog, _ = solve_puzzle(p, time_limit=0.3, max_variants=3)
+            self.assertIsNotNone(prog, p.id)
+            r = validate_program(p, prog)
+            self.assertTrue(r.ok, (p.id, r))
+            self.assertGreaterEqual(len(prog), p.trivial_lower_bound)
+
+    def test_small_limits_and_tiny(self):
+        rng = random.Random(3)
+        for _ in range(30):
+            limit = rng.choice([50, 500, 10 ** 4])
+            starts = rng.sample(range(1, 10), rng.randint(1, 3))
+            targets = sorted(set(rng.sample(range(1, limit + 1), 5)))
+            p = P(starts, targets, limit)
+            prog, _ = solve_puzzle(p, time_limit=0.1, max_variants=2)
+            self.assertTrue(validate_program(p, prog).ok, (starts, targets, limit))
+
+    def test_prune_keeps_validity(self):
+        p = P([3], [10, 100])
+        bloated = [["+", 0, 0, 1], ["+", 1, 0, 2], ["+", 0, 0, 3], ["/", 0, 0, 4],
+                   ["+", 2, 4, 5], ["*", 5, 5, 6]]
+        self.assertTrue(validate_program(p, bloated).ok)
+        short = prune(p, bloated)
+        self.assertTrue(validate_program(p, short).ok)
+        self.assertLess(len(short), len(bloated))
+
+
+class TestIO(unittest.TestCase):
+    def test_roundtrip(self):
+        ps = make_puzzles(4, seed=1)
+        progs = {p.id: solve_puzzle(p, time_limit=0.1, max_variants=1)[0] for p in ps}
+        with tempfile.TemporaryDirectory() as d:
+            save_puzzles(os.path.join(d, "p.csv"), ps)
+            ps2 = load_puzzles(os.path.join(d, "p.csv"))
+            self.assertEqual([p.targets for p in ps], [p.targets for p in ps2])
+            write_submission(os.path.join(d, "s.csv"), ps2, progs)
+            back = load_submission(os.path.join(d, "s.csv"))
+            total, errors = score_submission(ps2, back)
+            self.assertEqual(errors, [])
+            self.assertEqual(total, sum(len(v) for v in progs.values()))
+            store = BestStore(os.path.join(d, "best.json"))
+            for p in ps2:
+                self.assertTrue(store.offer(p, back[p.id]))
+                self.assertFalse(store.offer(p, back[p.id]))          # not shorter
+                self.assertFalse(store.offer(p, back[p.id][:-1] or [["?", 0, 0, 0]]))
+            store.save()
+            self.assertEqual(BestStore(store.path).total(ps2), total)
+
+
+if __name__ == "__main__":
+    unittest.main()

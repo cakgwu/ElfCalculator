@@ -1,0 +1,241 @@
+"""ElfCalculator - Kaggle Santa 2026: The Elf Calculator.
+
+Commands (run `python main.py <command> -h` for options):
+  solve     run the solver portfolio, update the best store, write a submission
+  validate  replay a submission CSV against the official rules and score it
+  merge     fold other submission CSVs into the best store (keeps shorter valid)
+  export    write a submission from the best store (sample_submission fills gaps)
+  stats     score breakdown of the best store (by family when practice data)
+  demo      solve synthetic puzzles - no Kaggle data needed
+"""
+import argparse
+import os
+import sys
+import time
+from collections import defaultdict
+from multiprocessing import Pool
+
+from elfcalc import __version__
+from elfcalc.generator import make_puzzles
+from elfcalc.optimize import solve_puzzle
+from elfcalc.puzzle import load_puzzles
+from elfcalc.submission import (BestStore, load_submission, score_submission,
+                                write_submission)
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(ROOT, "data")
+D_PUZZLES = os.path.join(DATA, "puzzles.csv")
+D_SAMPLE = os.path.join(DATA, "sample_submission.csv")
+D_STORE = os.path.join(ROOT, "results", "best_programs.json")
+D_OUT = os.path.join(ROOT, "submissions", "submission.csv")
+
+
+# ------------------------------------------------------------------ helpers
+def _worker(args):
+    puzzle, seconds, seed, incumbent = args
+    prog, info = solve_puzzle(puzzle, time_limit=seconds, seed=seed, incumbent=incumbent)
+    return puzzle.id, prog, info
+
+
+def _gap(store, p):
+    cur = store.programs.get(p.id)
+    lb = p.lower_bound if p.lower_bound >= 0 else p.trivial_lower_bound
+    return (len(cur) if cur is not None else 10 ** 9) - lb
+
+
+def _export(puzzles, store, out, sample_path):
+    programs = dict(store.programs)
+    missing = [p.id for p in puzzles if p.id not in programs]
+    if missing and sample_path and os.path.exists(sample_path):
+        sample = load_submission(sample_path)
+        for pid in missing:
+            if pid in sample:
+                programs[pid] = sample[pid]
+    missing = [p.id for p in puzzles if p.id not in programs]
+    if missing:
+        print(f"! {len(missing)} puzzles have no program - submission not written "
+              f"(first: {missing[:5]})")
+        return None
+    total, errors = score_submission(puzzles, programs)
+    if errors:
+        print(f"! {len(errors)} invalid programs - submission not written. First: {errors[:3]}")
+        return None
+    write_submission(out, puzzles, programs)
+    print(f"wrote {out}  score={total:,}")
+    return total
+
+
+# ----------------------------------------------------------------- commands
+def cmd_solve(a):
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    todo = puzzles
+    if a.ids:
+        want = set(a.ids.split(","))
+        todo = [p for p in todo if p.id in want]
+    if a.worst:
+        todo = sorted(todo, key=lambda p: -_gap(store, p))[:a.worst]
+    if a.limit:
+        todo = todo[:a.limit]
+    before = store.total(puzzles)
+    print(f"ElfCalculator {__version__}: {len(todo)} puzzles, {a.seconds}s each, "
+          f"{a.workers} worker(s), store total={before:,}")
+    jobs = [(p, a.seconds, a.seed, store.programs.get(p.id)) for p in todo]
+    by_id = {p.id: p for p in puzzles}
+    t0, improved, done = time.time(), 0, 0
+    pool = Pool(a.workers) if a.workers > 1 else None
+    results = pool.imap_unordered(_worker, jobs) if pool else map(_worker, jobs)
+    try:
+        for pid, prog, info in results:
+            done += 1
+            old = store.programs.get(pid)
+            if prog is not None and store.offer(by_id[pid], prog):
+                improved += 1
+                print(f"  [{done}/{len(todo)}] {pid}: {len(old) if old else '-'} -> {len(prog)}"
+                      f"  ({info['tried']} variants, {info['seconds']:.1f}s)")
+            if done % 25 == 0:
+                store.save()
+                print(f"  ... {done}/{len(todo)} done, {improved} improved, "
+                      f"total={store.total(puzzles):,}, {time.time() - t0:.0f}s")
+    finally:
+        if pool:
+            pool.terminate()
+        store.save()
+    print(f"store total {before:,} -> {store.total(puzzles):,} "
+          f"({improved} improved, {time.time() - t0:.0f}s)")
+    if not a.no_export:
+        _export(puzzles, store, a.out, a.sample)
+
+
+def cmd_validate(a):
+    if not os.path.exists(a.submission):
+        sys.exit(f"submission not found: {a.submission}\n"
+                 f"Run 'solve' (or 'export') first - it writes this file.")
+    puzzles = load_puzzles(a.puzzles)
+    programs = load_submission(a.submission)
+    total, errors = score_submission(puzzles, programs)
+    if errors:
+        print(f"INVALID - Kaggle would reject this file. {len(errors)} problem(s):")
+        for pid, msg in errors[:20]:
+            print(f"  {pid}: {msg}")
+        sys.exit(1)
+    lb = sum(p.lower_bound if p.lower_bound >= 0 else p.trivial_lower_bound for p in puzzles)
+    print(f"VALID  score={total:,}  (trivial lower bound {lb:,})")
+
+
+def cmd_merge(a):
+    puzzles = load_puzzles(a.puzzles)
+    by_id = {p.id: p for p in puzzles}
+    store = BestStore(a.store)
+    before = store.total(puzzles)
+    for path in a.files:
+        n = 0
+        for pid, prog in load_submission(path).items():
+            if pid in by_id and store.offer(by_id[pid], prog):
+                n += 1
+        print(f"{path}: {n} improvements")
+    store.save()
+    print(f"store total {before:,} -> {store.total(puzzles):,}")
+    _export(puzzles, store, a.out, a.sample)
+
+
+def cmd_export(a):
+    _export(load_puzzles(a.puzzles), BestStore(a.store), a.out, a.sample)
+
+
+def cmd_stats(a):
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    groups = defaultdict(lambda: [0, 0, 0])
+    for p in puzzles:
+        prog = store.programs.get(p.id)
+        if prog is None:
+            continue
+        g = groups[(p.family or "-", p.design_tier or "-")]
+        g[0] += 1
+        g[1] += len(prog)
+        g[2] += p.lower_bound if p.lower_bound >= 0 else p.trivial_lower_bound
+    print(f"{'family':<16}{'tier':<8}{'n':>6}{'instr':>10}{'lb':>8}{'ratio':>8}")
+    for (fam, tier), (n, s, lb) in sorted(groups.items()):
+        print(f"{fam:<16}{tier:<8}{n:>6}{s:>10,}{lb:>8,}{s / max(lb, 1):>8.2f}")
+    print(f"solved {sum(g[0] for g in groups.values())}/{len(puzzles)}  "
+          f"total={store.total(puzzles):,}")
+    worst = sorted(puzzles, key=lambda p: -_gap(store, p))[:10]
+    print("largest gaps:", ", ".join(f"{p.id}({_gap(store, p)})" for p in worst
+                                     if p.id in store.programs))
+
+
+def cmd_demo(a):
+    puzzles = make_puzzles(a.n, seed=a.seed)
+    total = lb = 0
+    t0 = time.time()
+    for p in puzzles:
+        prog, info = solve_puzzle(p, time_limit=a.seconds, seed=a.seed)
+        total += len(prog)
+        lb += p.trivial_lower_bound
+        print(f"{p.id} {p.family:<15} targets={len(p.missing):>3}  instr={len(prog):>4}  "
+              f"variants={info['tried']}")
+    print(f"demo total={total:,}  trivial lb={lb:,}  {time.time() - t0:.1f}s - all programs validated")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="ElfCalculator", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=f"ElfCalculator {__version__}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def common(s, out=True):
+        s.add_argument("--puzzles", default=D_PUZZLES)
+        s.add_argument("--store", default=D_STORE)
+        if out:
+            s.add_argument("--out", default=D_OUT)
+            s.add_argument("--sample", default=D_SAMPLE,
+                           help="fallback programs for puzzles not yet solved")
+
+    s = sub.add_parser("solve")
+    common(s)
+    s.add_argument("--seconds", type=float, default=5.0, help="time budget per puzzle")
+    s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    s.add_argument("--seed", type=int, default=0, help="change to explore new random variants")
+    s.add_argument("--ids", help="comma-separated puzzle ids")
+    s.add_argument("--worst", type=int, help="only the N puzzles with the largest gap to lower bound")
+    s.add_argument("--limit", type=int, help="only the first N puzzles")
+    s.add_argument("--no-export", action="store_true")
+    s.set_defaults(fn=cmd_solve)
+
+    s = sub.add_parser("validate")
+    s.add_argument("--puzzles", default=D_PUZZLES)
+    s.add_argument("--submission", default=D_OUT)
+    s.set_defaults(fn=cmd_validate)
+
+    s = sub.add_parser("merge")
+    common(s)
+    s.add_argument("files", nargs="+")
+    s.set_defaults(fn=cmd_merge)
+
+    s = sub.add_parser("export")
+    common(s)
+    s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser("stats")
+    common(s, out=False)
+    s.set_defaults(fn=cmd_stats)
+
+    s = sub.add_parser("demo")
+    s.add_argument("--n", type=int, default=20)
+    s.add_argument("--seconds", type=float, default=1.0)
+    s.add_argument("--seed", type=int, default=2026)
+    s.set_defaults(fn=cmd_demo)
+
+    a = ap.parse_args(argv)
+    for d in ("results", "submissions", "data"):
+        os.makedirs(os.path.join(ROOT, d), exist_ok=True)
+    if getattr(a, "puzzles", None) and a.cmd != "demo" and not os.path.exists(a.puzzles):
+        sys.exit(f"puzzles file not found: {a.puzzles}\n"
+                 f"Download with:  kaggle competitions download -c santa-2026 -p data\n"
+                 f"then unzip puzzles.csv, practice_puzzles.csv, sample_submission.csv into data/")
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
