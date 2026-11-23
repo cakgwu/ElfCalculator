@@ -37,7 +37,7 @@ class Builder:
                  gcd_seed=False, rng=None, scan_limit=48, kit=0, div_scan=64, residual=True, res_weight=0.6, closer3=True,
                  split=True, split_min=10 ** 6, split_tries=12, split_margin=0,
                  keep_targets=False, hubs=None, wide_res=False, wide_min=10 ** 10,
-                 wide_keep=6):
+                 wide_keep=6, cong=0):
         self.p = puzzle
         self.m = Machine(puzzle)
         self.m.keep_targets = keep_targets
@@ -57,6 +57,7 @@ class Builder:
         self.wide_res = wide_res
         self.wide_min = wide_min
         self.wide_keep = wide_keep
+        self.cong = cong
         self._use3 = False
         self.closer3 = closer3
         self.split = split
@@ -166,6 +167,16 @@ class Builder:
                     children.append(("mul", B, q, r, "+"))
                     if r and (q + 1) * B <= limit:
                         children.append(("mul", B, q + 1, B - r, "-"))
+                    # congruence search: same residue class, larger remainder
+                    for k in range(1, self.cong + 1):
+                        if q - k >= 2:
+                            rr = r + k * B
+                            if rr in ccost:
+                                children.append(("mul", B, q - k, rr, "+"))
+                        if (q + 1 + k) * B <= limit:
+                            rr = (q + 1 + k) * B - x
+                            if rr in ccost:
+                                children.append(("mul", B, q + 1 + k, rr, "-"))
                 # small exact divisors that are one step away (cost +1 to build)
                 for d in range(3, self.div_scan):
                     if x % d == 0 and d not in m.pool and x // d >= 2:

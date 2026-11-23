@@ -3,6 +3,7 @@
 Commands (run `python main.py <command> -h` for options):
   solve     run the solver portfolio, update the best store, write a submission
   validate  replay a submission CSV against the official rules and score it
+  polish    rewrite stored programs (re-derive values, drop redundant ones)
   merge     fold other submission CSVs into the best store (keeps shorter valid)
   export    write a submission from the best store (sample_submission fills gaps)
   stats     score breakdown of the best store (by family when practice data)
@@ -109,14 +110,58 @@ def cmd_solve(a):
         for pid, prog, info in results:
             done += 1
             old = store.programs.get(pid)
-            if prog is not None and store.offer(by_id[pid], prog):
+            before_len = len(old) if old else None
+            better = prog is not None and store.offer(by_id[pid], prog)
+            if better:
                 improved += 1
-                print(f"  [{done}/{len(todo)}] {pid}: {len(old) if old else '-'} -> {len(prog)}"
-                      f"  ({info['tried']} variants, {info['seconds']:.1f}s)")
+                result = f"{before_len if before_len else '-'} -> {len(prog)}  IMPROVED"
+            elif prog is None:
+                result = "no valid program"
+            else:
+                result = f"{before_len} (no gain)"
+            elapsed = time.time() - t0
+            eta = elapsed / done * (len(todo) - done)
+            print(f"  [{done}/{len(todo)}] {pid}: {result}  ({info['tried']} variants, "
+                  f"{info['seconds']:.1f}s)  total={store.total(puzzles):,}  "
+                  f"elapsed {elapsed / 60:.1f}m  ETA {eta / 60:.1f}m", flush=True)
             if done % 25 == 0:
                 store.save()
-                print(f"  ... {done}/{len(todo)} done, {improved} improved, "
-                      f"total={store.total(puzzles):,}, {time.time() - t0:.0f}s")
+    finally:
+        if pool:
+            pool.terminate()
+        store.save()
+    print(f"store total {before:,} -> {store.total(puzzles):,} "
+          f"({improved} improved, {time.time() - t0:.0f}s)")
+    if not a.no_export:
+        _export(puzzles, store, a.out, a.sample)
+
+
+def _polish_job(args):
+    from elfcalc.rewrite import polish, rebuild
+    puzzle, prog, merge = args
+    return puzzle.id, rebuild(puzzle, polish(puzzle, prog, merge=merge))
+
+
+def cmd_polish(a):
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    todo = [p for p in puzzles if p.id in store.programs]
+    before = store.total(puzzles)
+    print(f"ElfCalculator {__version__}: polishing {len(todo)} stored programs "
+          f"(merge={'on' if a.merge else 'off'}), total={before:,}")
+    by_id = {p.id: p for p in puzzles}
+    jobs = [(p, store.programs[p.id], a.merge) for p in todo]
+    t0, done, improved = time.time(), 0, 0
+    pool = Pool(a.workers) if a.workers > 1 else None
+    results = pool.imap_unordered(_polish_job, jobs, chunksize=4) if pool else map(_polish_job, jobs)
+    try:
+        for pid, prog in results:
+            done += 1
+            old = len(store.programs[pid])
+            if store.offer(by_id[pid], prog):
+                improved += 1
+                print(f"  [{done}/{len(todo)}] {pid}: {old} -> {len(prog)}  "
+                      f"total={store.total(puzzles):,}", flush=True)
     finally:
         if pool:
             pool.terminate()
@@ -224,6 +269,13 @@ def main(argv=None):
     s.add_argument("--flat", action="store_true",
                    help="same time for every puzzle (default: scaled by puzzle size)")
     s.set_defaults(fn=cmd_solve)
+
+    s = sub.add_parser("polish", help="rewrite stored programs (no new search)")
+    common(s)
+    s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    s.add_argument("--merge", action="store_true", help="also try 2-for-1 merges (much slower)")
+    s.add_argument("--no-export", action="store_true")
+    s.set_defaults(fn=cmd_polish)
 
     s = sub.add_parser("validate")
     s.add_argument("--puzzles", default=D_PUZZLES)

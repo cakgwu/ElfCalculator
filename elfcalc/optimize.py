@@ -4,6 +4,7 @@ import time
 
 from .solver import Builder, BuildError
 from .structure import find_hubs
+from .rewrite import polish, rebuild
 from .validator import is_valid
 
 BASE_VARIANTS = [
@@ -58,6 +59,7 @@ def random_variant(rng):
         split_tries=rng.choice([6, 12, 24]),
         keep_targets=rng.random() < 0.15,
         hubs=rng.choice([None, None, "auto", "auto2"]),
+        cong=rng.choice([0, 0, 0, 0, 2, 4]),
     )
 
 
@@ -68,7 +70,7 @@ def solve_puzzle(puzzle, time_limit=5.0, seed=0, max_variants=None, incumbent=No
     best = incumbent if incumbent is not None and is_valid(puzzle, incumbent) else None
     tried, failures, wins = 0, 0, []
     hub_cache = {}
-    k = 0
+    k = 0 if seed == 0 else len(BASE_VARIANTS)  # seed > 0: random variants only
     while True:
         if max_variants is not None and tried >= max_variants:
             break
@@ -95,8 +97,10 @@ def solve_puzzle(puzzle, time_limit=5.0, seed=0, max_variants=None, incumbent=No
             failures += 1
             continue
         if best is None or len(prog) < len(best) + 3:  # prune near-misses too
-            prog = prune(puzzle, prog)
+            prog = polish(puzzle, prune(puzzle, prog))
             if best is None or len(prog) < len(best):
                 best = prog
                 wins.append((params, len(prog)))
+    if best is not None:
+        best = rebuild(puzzle, polish(puzzle, best))
     return best, dict(tried=tried, failures=failures, seconds=time.time() - t0, wins=wins)

@@ -96,6 +96,33 @@ class TestV13(unittest.TestCase):
             self.assertEqual(set(main._budgets(ps, store, 2.0, flat=True).values()), {2.0})
 
 
+class TestV14Rewrite(unittest.TestCase):
+    def test_rederive_beats_dead_code_prune(self):
+        from elfcalc.rewrite import polish
+        p = P([2, 3], [6, 12])
+        prog = [["+", 0, 0, 2], ["+", 2, 0, 3], ["*", 2, 1, 4]]   # 4, 6=4+2, 12=4*3
+        self.assertTrue(validate_program(p, prog).ok)
+        self.assertEqual(len(prune(p, prog)), 3)                  # nothing is dead
+        out = polish(p, prog)                                     # 6=2*3, 12=6*2
+        self.assertTrue(validate_program(p, out).ok)
+        self.assertEqual(len(out), 2)
+
+    def test_polish_and_rebuild_never_worse(self):
+        from elfcalc.rewrite import polish, rebuild
+        from elfcalc.solver import Builder
+        for p in make_puzzles(12, seed=11):
+            prog = Builder(p, kit=8).solve()
+            out = rebuild(p, polish(p, prog, merge=True))
+            self.assertTrue(validate_program(p, out).ok, p.id)
+            self.assertLessEqual(len(out), len(prog))
+
+    def test_lower_respects_register_limit(self):
+        from elfcalc.rewrite import lower
+        vals = [4, 8, 16]
+        prog = lower(P([2], [16], regs=4), vals)
+        self.assertTrue(validate_program(P([2], [16], regs=4), prog).ok)
+
+
 class TestIO(unittest.TestCase):
     def test_roundtrip(self):
         ps = make_puzzles(4, seed=1)

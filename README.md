@@ -1,4 +1,4 @@
-# ElfCalculator V1.3
+# ElfCalculator V1.4
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. No third-party packages.
@@ -42,10 +42,11 @@ The run configurations appear in the PyCharm toolbar:
 
 1. **First pass.** `solve --seconds 5`. Uses all cores but one (`--workers` to change). Writes `submissions/submission.csv`.
    `--seconds` is the *average* budget: each puzzle gets time in proportion to its current program length (0.25×–6×). Big puzzles, where the instructions are, get more. `--flat` restores equal time.
-2. **Validate.** `validate` replays every program under the official rules. Upload only after `VALID`.
-3. **Improve.** `solve --worst 100 --seconds 30 --seed N`. Targets the puzzles furthest from their lower bound. Change `--seed` each run to explore new random variants.
-4. **Merge.** `merge other.csv ...` folds in programs from any other submission. The shorter valid program wins per puzzle.
-5. **Practice data.** `solve --puzzles data/practice_puzzles.csv --store results/practice.json --out submissions/practice.csv`, then `stats` with the same paths. Reports instructions vs. `lower_bound` by family and tier.
+2. **Polish (fast, no search).** `polish` rewrites every stored program (steps 10–11). Takes about a minute. New `solve` runs polish every result automatically.
+3. **Validate.** `validate` replays every program under the official rules. Upload only after `VALID`.
+4. **Improve.** `solve --seconds 60 --seed N` with N = 1, 2, 3, … (or `--worst 100` for the puzzles furthest from their lower bound). Seed 0 runs the fixed variants; every other seed runs only new random variants.
+5. **Merge.** `merge other.csv ...` folds in programs from any other submission. The shorter valid program wins per puzzle.
+6. **Practice data.** `solve --puzzles data/practice_puzzles.csv --store results/practice.json --out submissions/practice.csv`, then `stats` with the same paths. Reports instructions vs. `lower_bound` by family and tier.
 
 The store `results/best_programs.json` only ever accepts a program that is valid **and** shorter. Runs are safe to interrupt. Progress is saved every 25 puzzles and on exit.
 
@@ -70,6 +71,8 @@ Each builder grows a shared value pool on a 48-register machine:
    Optional `hubs` (`elfcalc/structure.py`): hidden values `H` that several targets are near-multiples of (`t ≈ k·H + e`), found from approximate common divisors and gcds. Built first, then reused.
 8. **Register allocation.** LRU. Values the current plan still needs are protected.
 9. **Prune.** Drop any instruction whose removal keeps the program valid. Every removal is checked by full replay.
+10. **Polish** (`elfcalc/rewrite.py`). Dependency-graph rewriting. The program is lifted to its list of values. Every value gets *all* its derivations from earlier values, not just the one used. A helper value is dropped if everything that used it can be re-derived from what remains. Registers are reassigned from scratch with liveness analysis, then the program is replay-validated. Optional `--merge` replaces two helpers by one new value (slow, small gain).
+11. **Rebuild.** For each target: remove it and the helpers only it needed, then rebuild it at the end of the program from the *final* value pool in 1–2 instructions. Early targets were built from a small pool; the final pool is much richer.
 
 ## 5. Project layout
 
@@ -81,6 +84,8 @@ elfcalc/submission.py Submission IO, scoring, BestStore
 elfcalc/machine.py   Register machine, one-step closure, allocation
 elfcalc/solver.py    Builder: quick hits, two-step, beam search, replay
 elfcalc/optimize.py  Portfolio variants, pruning
+elfcalc/rewrite.py   Dependency-graph rewriting: polish, rebuild, register lowering
+elfcalc/structure.py Hidden-hub detection
 elfcalc/generator.py Synthetic puzzles for testing without data
 tests/               unittest suite
 data/                Kaggle CSVs (not included - competition data)
@@ -100,3 +105,5 @@ submissions/         submission.csv
 - **V1.1** – Windows fix: store save retries when Defender/PyCharm briefly locks `best_programs.json` (WinError 5/32), then falls back to a direct write. `results/`, `submissions/`, `data/` created automatically. `validate` explains a missing submission file.
 - **V1.2** – Tuned on the real practice data. Near-product residual moves, tree split for large targets, three-step closer, new portfolio defaults (digit kit 16). Practice set, one variant per puzzle: 63,633 → 42,136 (−34%).
 - **V1.3** – Time budget scaled by puzzle size (`--flat` to disable); longest puzzles scheduled first. Spread-out digit kits (`wide` default: −3% instructions on hard families). Hidden-hub detection (`elfcalc/structure.py`) as portfolio variants. Optional wide residual move. Practice set at 2 s/puzzle: 41,789 → 41,384.
+- **V1.3.1** – `solve` prints one line per puzzle (result, variants, running total, elapsed, ETA). `--seed 0` runs the fixed variants first; any other seed goes straight to new random variants, so repeated runs explore new ground.
+- **V1.4** – Dependency-graph rewriting (`polish`): re-derive values from any earlier value, drop redundant helpers, reassign registers, replay-validate. Rebuild step: re-make each target from the final value pool. New `polish` command. Both run automatically inside `solve`. Measured: practice −1.7%, scored store 201,239 → 197,530 in under a minute. Congruence search added as a rare random variant (no measured gain). Exact search for small puzzles evaluated and dropped: only 11 puzzles are within 3 instructions of the floor.
