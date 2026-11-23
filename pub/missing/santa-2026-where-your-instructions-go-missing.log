@@ -1,0 +1,61 @@
+[{"stream_name":"stderr","time":8.122032303,"data":"/usr/local/lib/python3.13/dist-packages/nbformat/validator.py:434: MissingIDFieldWarning: Cell is missing an id field, this will become a hard error in future nbformat versions. You may want to use `normalize()` on your notebooks before validations (available since nbformat 5.1.4). Previous versions of nbformat are fixing this issue transparently, and will stop doing so in the future.\n"}
+,{"stream_name":"stderr","time":8.122103123,"data":"  _validate(nbdict, ref, version, version_minor, relax_add_props)\n"}
+,{"stream_name":"stderr","time":9.392983287,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":9.393041697,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":9.393046387,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":9.393050317,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stderr","time":10.13167444,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":10.13172278,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":10.13172828,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":10.131732469,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stdout","time":12.142089546,"data":"base from the dataset: 130,885 instructions, all 1,000 programs replay correctly\n"}
+,{"stream_name":"stdout","time":12.214621393,"data":"total after the change: 130,885 instructions (+0)\n"}
+,{"stream_name":"stderr","time":15.399054124,"data":"/tmp/ipykernel_16/2621723776.py:222: UserWarning: Glyph 27704 (\\N{CJK UNIFIED IDEOGRAPH-6C38}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399106104,"data":"  plt.tight_layout(); plt.show()\n"}
+,{"stream_name":"stderr","time":15.399110824,"data":"/tmp/ipykernel_16/2621723776.py:222: UserWarning: Glyph 38607 (\\N{CJK UNIFIED IDEOGRAPH-96CF}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399114804,"data":"  plt.tight_layout(); plt.show()\n"}
+,{"stream_name":"stderr","time":15.399118044,"data":"/tmp/ipykernel_16/2621723776.py:222: UserWarning: Glyph 22612 (\\N{CJK UNIFIED IDEOGRAPH-5854}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399121714,"data":"  plt.tight_layout(); plt.show()\n"}
+,{"stream_name":"stderr","time":15.399124884,"data":"/tmp/ipykernel_16/2621723776.py:222: UserWarning: Glyph 33778 (\\N{CJK UNIFIED IDEOGRAPH-83F2}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399127904,"data":"  plt.tight_layout(); plt.show()\n"}
+,{"stream_name":"stderr","time":15.399130654,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/pylabtools.py:151: UserWarning: Glyph 27704 (\\N{CJK UNIFIED IDEOGRAPH-6C38}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399134144,"data":"  fig.canvas.print_figure(bytes_io, **kw)\n"}
+,{"stream_name":"stderr","time":15.399136894,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/pylabtools.py:151: UserWarning: Glyph 38607 (\\N{CJK UNIFIED IDEOGRAPH-96CF}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399140434,"data":"  fig.canvas.print_figure(bytes_io, **kw)\n"}
+,{"stream_name":"stderr","time":15.399143214,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/pylabtools.py:151: UserWarning: Glyph 22612 (\\N{CJK UNIFIED IDEOGRAPH-5854}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399172464,"data":"  fig.canvas.print_figure(bytes_io, **kw)\n"}
+,{"stream_name":"stderr","time":15.399176114,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/pylabtools.py:151: UserWarning: Glyph 33778 (\\N{CJK UNIFIED IDEOGRAPH-83F2}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399179404,"data":"  fig.canvas.print_figure(bytes_io, **kw)\n"}
+,{"stream_name":"stderr","time":15.399182364,"data":"\n"}
+,{"stream_name":"stderr","time":15.399185404,"data":"/tmp/ipykernel_16/2621723776.py:222: UserWarning: Glyph 27704 (\\N{CJK UNIFIED IDEOGRAPH-6C38}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399188794,"data":"  plt.tight_layout(); plt.show()\n"}
+,{"stream_name":"stderr","time":15.399191684,"data":"/tmp/ipykernel_16/2621723776.py:222: UserWarning: Glyph 38607 (\\N{CJK UNIFIED IDEOGRAPH-96CF}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399194674,"data":"  plt.tight_layout(); plt.show()\n"}
+,{"stream_name":"stderr","time":15.399197934,"data":"/tmp/ipykernel_16/2621723776.py:222: UserWarning: Glyph 22612 (\\N{CJK UNIFIED IDEOGRAPH-5854}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399200874,"data":"  plt.tight_layout(); plt.show()\n"}
+,{"stream_name":"stderr","time":15.399224714,"data":"/tmp/ipykernel_16/2621723776.py:222: UserWarning: Glyph 33778 (\\N{CJK UNIFIED IDEOGRAPH-83F2}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399227864,"data":"  plt.tight_layout(); plt.show()\n"}
+,{"stream_name":"stderr","time":15.399230764,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/pylabtools.py:151: UserWarning: Glyph 27704 (\\N{CJK UNIFIED IDEOGRAPH-6C38}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399234104,"data":"  fig.canvas.print_figure(bytes_io, **kw)\n"}
+,{"stream_name":"stderr","time":15.399237204,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/pylabtools.py:151: UserWarning: Glyph 38607 (\\N{CJK UNIFIED IDEOGRAPH-96CF}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399240604,"data":"  fig.canvas.print_figure(bytes_io, **kw)\n"}
+,{"stream_name":"stderr","time":15.399243774,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/pylabtools.py:151: UserWarning: Glyph 22612 (\\N{CJK UNIFIED IDEOGRAPH-5854}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399247314,"data":"  fig.canvas.print_figure(bytes_io, **kw)\n"}
+,{"stream_name":"stderr","time":15.399250604,"data":"/usr/local/lib/python3.13/dist-packages/IPython/core/pylabtools.py:151: UserWarning: Glyph 33778 (\\N{CJK UNIFIED IDEOGRAPH-83F2}) missing from font(s) DejaVu Sans.\n"}
+,{"stream_name":"stderr","time":15.399254164,"data":"  fig.canvas.print_figure(bytes_io, **kw)\n"}
+,{"stream_name":"stdout","time":15.915880125,"data":"analysis time: 2.5 s\n"}
+,{"stream_name":"stdout","time":16.159375678,"data":"WRITE_SUBMISSION is False: no submission file in this output. Copy \u0026 Edit and set it to True.\n"}
+,{"stream_name":"stderr","time":20.06772549,"data":"/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\\|'\n"}
+,{"stream_name":"stderr","time":20.06776856,"data":"  cells[i][c] = re.sub('\\\\\\\\\\|', '|', cell)\n"}
+,{"stream_name":"stderr","time":20.254338988,"data":"/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\\_'\n"}
+,{"stream_name":"stderr","time":20.254374649,"data":"  text = re.sub(r'_', '\\_', text) # Escape underscores in display text\n"}
+,{"stream_name":"stderr","time":21.182849079,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to notebook\n"}
+,{"stream_name":"stderr","time":21.272878668,"data":"[NbConvertApp] Writing 556445 bytes to __notebook__.ipynb\n"}
+,{"stream_name":"stderr","time":24.445578898,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to html\n"}
+,{"stream_name":"stderr","time":25.116007613,"data":"[NbConvertApp] Support files will be in __results___files/\n"}
+,{"stream_name":"stderr","time":25.116036693,"data":"[NbConvertApp] Making directory __results___files\n"}
+,{"stream_name":"stderr","time":25.116232473,"data":"[NbConvertApp] Making directory __results___files\n"}
+,{"stream_name":"stderr","time":25.116485363,"data":"[NbConvertApp] Making directory __results___files\n"}
+,{"stream_name":"stderr","time":25.116566783,"data":"[NbConvertApp] Making directory __results___files\n"}
+,{"stream_name":"stderr","time":25.116989383,"data":"[NbConvertApp] Writing 493617 bytes to __results__.html\n"}
+]

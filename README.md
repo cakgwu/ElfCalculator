@@ -1,4 +1,4 @@
-# ElfCalculator V1.7
+# ElfCalculator V1.7.1
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. No third-party packages.
@@ -133,3 +133,4 @@ Rules note (Kaggle Rules C5d, B7, C14): code shared publicly with all participan
 - **V1.5** – Prime factorization of all targets; exact shared-factor hubs with no cofactor limit; factor move in the solver; `analyze` command. Measured: 11% of scored large targets share an exact factor ≥ 1,000 with another target, but 59% of those factors have only 4 digits, so savings are small. Single variant on structured families −0.9%; full portfolio within noise (best-of-both −0.06%). Kept as extra variants.
 - **V1.6** – Joint helper selection across targets as a portfolio variant (−0.4% single-variant). Measured finding: a helper built for one target brings another target within two steps only about 1% of the time (3 of 251 decisions), so shared shortcuts are rare in this data. A full re-planning lookahead was tested and rejected: worse on 5 of 6 puzzles, because it steers by rough cost estimates.
 - **V1.7** – Automatic store backups before `merge`, `polish`, `solve`, `reopt`; new `restore` command. New `reopt` window re-optimizer for already-strong programs: on 30 of my scored programs (197k store) −0.47%, about 3.6 s per puzzle; on public-merged programs still to be measured.
+- **V1.7.1** – `merge` skips missing or unreadable files with a warning instead of stopping, so improvements from the other files are still saved.

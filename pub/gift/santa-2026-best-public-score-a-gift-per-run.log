@@ -1,0 +1,23 @@
+[{"stream_name":"stderr","time":7.845692306,"data":"/usr/local/lib/python3.13/dist-packages/nbformat/validator.py:434: MissingIDFieldWarning: Cell is missing an id field, this will become a hard error in future nbformat versions. You may want to use `normalize()` on your notebooks before validations (available since nbformat 5.1.4). Previous versions of nbformat are fixing this issue transparently, and will stop doing so in the future.\n"}
+,{"stream_name":"stderr","time":7.845752707,"data":"  _validate(nbdict, ref, version, version_minor, relax_add_props)\n"}
+,{"stream_name":"stderr","time":8.983102501,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":8.983138174,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":8.983144043,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":8.983148691,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stderr","time":9.767891073,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":9.767947412,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":9.767952776,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":9.767956101,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stdout","time":13.53853677,"data":"base from the dataset: 130,886 instructions, all 1,000 programs replay correctly\n"}
+,{"stream_name":"stdout","time":13.631715588,"data":"scored_0884: 105 -\u003e 104\n"}
+,{"stream_name":"stdout","time":13.631771682,"data":"total after the change: 130,885 instructions (-1)\n"}
+,{"stream_name":"stdout","time":13.648464505,"data":"WRITE_SUBMISSION is False: no submission file in this output. Copy \u0026 Edit and set it to True.\n"}
+,{"stream_name":"stderr","time":16.920076998,"data":"/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\\|'\n"}
+,{"stream_name":"stderr","time":16.920115111,"data":"  cells[i][c] = re.sub('\\\\\\\\\\|', '|', cell)\n"}
+,{"stream_name":"stderr","time":17.103083665,"data":"/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\\_'\n"}
+,{"stream_name":"stderr","time":17.103107336,"data":"  text = re.sub(r'_', '\\_', text) # Escape underscores in display text\n"}
+,{"stream_name":"stderr","time":18.056847375,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to notebook\n"}
+,{"stream_name":"stderr","time":18.149363529,"data":"[NbConvertApp] Writing 12404 bytes to __notebook__.ipynb\n"}
+,{"stream_name":"stderr","time":21.470268843,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to html\n"}
+,{"stream_name":"stderr","time":22.126207094,"data":"[NbConvertApp] Writing 315529 bytes to __results__.html\n"}
+]

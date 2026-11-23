@@ -1,0 +1,64 @@
+[{"stream_name":"stderr","time":9.503662871,"data":"/usr/local/lib/python3.13/dist-packages/nbformat/validator.py:434: MissingIDFieldWarning: Cell is missing an id field, this will become a hard error in future nbformat versions. You may want to use `normalize()` on your notebooks before validations (available since nbformat 5.1.4). Previous versions of nbformat are fixing this issue transparently, and will stop doing so in the future.\n"}
+,{"stream_name":"stderr","time":9.503726074,"data":"  _validate(nbdict, ref, version, version_minor, relax_add_props)\n"}
+,{"stream_name":"stderr","time":10.966598961999999,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":10.966628592,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":10.966646258,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":10.966650387,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stderr","time":11.833397929,"data":"0.00s - Debugger warning: It seems that frozen modules are being used, which may\n"}
+,{"stream_name":"stderr","time":11.833435338,"data":"0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off\n"}
+,{"stream_name":"stderr","time":11.833441411,"data":"0.00s - to python to disable frozen modules.\n"}
+,{"stream_name":"stderr","time":11.833445934,"data":"0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.\n"}
+,{"stream_name":"stdout","time":13.440897583,"data":"puzzles        : /kaggle/input/competitions/santa-2026/puzzles.csv\n"}
+,{"stream_name":"stdout","time":13.44093673,"data":"public programs: /kaggle/input/datasets/pardheev/santa-2026-elf-calculator-132997/base.csv\n"}
+,{"stream_name":"stdout","time":13.506910405,"data":"programs shorter than base.csv in this version: 11\n"}
+,{"stream_name":"stdout","time":13.936022963,"data":"puzzles          : 1000\n"}
+,{"stream_name":"stdout","time":13.936072058,"data":"public programs  : 130903\n"}
+,{"stream_name":"stdout","time":13.936077106,"data":"shorter programs used: 11\n"}
+,{"stream_name":"stdout","time":13.936081331,"data":"invalid programs : 0 []\n"}
+,{"stream_name":"stdout","time":13.936084864,"data":"TOTAL            : 130884\n"}
+,{"stream_name":"stdout","time":13.936088513,"data":"\n"}
+,{"stream_name":"stdout","time":13.936092695,"data":"size            digits  puzzles  instructions  instr / target\n"}
+,{"stream_name":"stdout","time":13.936096388,"data":"28 targets+          8        3           208            2.39\n"}
+,{"stream_name":"stdout","time":13.936098932,"data":"28 targets+          9       10           800            2.64\n"}
+,{"stream_name":"stdout","time":13.936101594,"data":"28 targets+         10       25          2113            2.81\n"}
+,{"stream_name":"stdout","time":13.936104273,"data":"28 targets+         11       31          2903            3.12\n"}
+,{"stream_name":"stdout","time":13.936106805,"data":"28 targets+         12      142         20712            4.89\n"}
+,{"stream_name":"stdout","time":13.936109232,"data":"28 targets+         13       62          7180            3.86\n"}
+,{"stream_name":"stdout","time":13.936111654,"data":"28 targets+         14       77          9268            3.97\n"}
+,{"stream_name":"stdout","time":13.936114359,"data":"28 targets+         15      165         28103            5.69\n"}
+,{"stream_name":"stdout","time":13.936117881,"data":"28 targets+         16       63          8086            4.23\n"}
+,{"stream_name":"stdout","time":13.936121589999999,"data":"28 targets+         17       71          8947            4.20\n"}
+,{"stream_name":"stdout","time":13.936144569,"data":"28 targets+         18      201         37923            6.28\n"}
+,{"stream_name":"stdout","time":13.936149441,"data":"\u003c 28 targets         1       10            33            1.32\n"}
+,{"stream_name":"stdout","time":13.936153816000001,"data":"\u003c 28 targets         2        6            24            1.20\n"}
+,{"stream_name":"stdout","time":13.936157962,"data":"\u003c 28 targets         4        1            21            1.91\n"}
+,{"stream_name":"stdout","time":13.936161953,"data":"\u003c 28 targets         5        6           137            2.36\n"}
+,{"stream_name":"stdout","time":13.936166434,"data":"\u003c 28 targets         6       29           832            3.00\n"}
+,{"stream_name":"stdout","time":13.936170349,"data":"\u003c 28 targets         7       22           590            2.98\n"}
+,{"stream_name":"stdout","time":13.93617439,"data":"\u003c 28 targets         8       39          1118            2.97\n"}
+,{"stream_name":"stdout","time":13.936178276,"data":"\u003c 28 targets         9       21          1033            4.29\n"}
+,{"stream_name":"stdout","time":13.936182174,"data":"\u003c 28 targets        10        6           175            3.07\n"}
+,{"stream_name":"stdout","time":13.936186102,"data":"\u003c 28 targets        11        1            34            3.40\n"}
+,{"stream_name":"stdout","time":13.93619023,"data":"\u003c 28 targets        12        9           644            5.80\n"}
+,{"stream_name":"stdout","time":13.936194252,"data":"\n"}
+,{"stream_name":"stdout","time":13.936198158,"data":"WRITE_SUBMISSION is False: no submission file in this version. Copy \u0026 Edit and set it to True.\n"}
+,{"stream_name":"stdout","time":14.631557559,"data":"helper instructions: 103986 of 130884 (79.4%) - this is where all the savings are\n"}
+,{"stream_name":"stdout","time":96.333348045,"data":"practice_0074 - strongest shared factors (t = k * g + e):\n"}
+,{"stream_name":"stdout","time":96.333407276,"data":"  g = 657003598768             657003598755 =        1 * g -13        3922311484644960 =       5970 * g  +0\n"}
+,{"stream_name":"stdout","time":96.333414072,"data":"  g = 657003598743             657003598755 =        1 * g +12          31536172739650 =         48 * g -14\n"}
+,{"stream_name":"stdout","time":96.333421443,"data":"  g = 609333200432             609333200433 =        1 * g  +1        2866303374832128 =       4704 * g  +0\n"}
+,{"stream_name":"stdout","time":96.33342749,"data":"  g = 346820883931             346820883948 =        1 * g +17         138381532688484 =        399 * g +15\n"}
+,{"stream_name":"stdout","time":96.333432477,"data":"  g = 2452103808           2866303374832128 =  1168916 * g  +0        6438408049239936 =    2625667 * g  +0\n"}
+,{"stream_name":"stdout","time":96.333437194,"data":"  g = 44084832             2866303374832128 = 65017904 * g  +0        3922311484644960 =   88971905 * g  +0\n"}
+,{"stream_name":"stderr","time":99.831507328,"data":"/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\\|'\n"}
+,{"stream_name":"stderr","time":99.831549027,"data":"  cells[i][c] = re.sub('\\\\\\\\\\|', '|', cell)\n"}
+,{"stream_name":"stderr","time":100.048546678,"data":"/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\\_'\n"}
+,{"stream_name":"stderr","time":100.048583656,"data":"  text = re.sub(r'_', '\\_', text) # Escape underscores in display text\n"}
+,{"stream_name":"stderr","time":101.115893108,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to notebook\n"}
+,{"stream_name":"stderr","time":101.218363965,"data":"[NbConvertApp] Writing 255382 bytes to __notebook__.ipynb\n"}
+,{"stream_name":"stderr","time":104.578155127,"data":"[NbConvertApp] Converting notebook __notebook__.ipynb to html\n"}
+,{"stream_name":"stderr","time":105.314056526,"data":"[NbConvertApp] Support files will be in __results___files/\n"}
+,{"stream_name":"stderr","time":105.314091435,"data":"[NbConvertApp] Making directory __results___files\n"}
+,{"stream_name":"stderr","time":105.314399086,"data":"[NbConvertApp] Making directory __results___files\n"}
+,{"stream_name":"stderr","time":105.31469575,"data":"[NbConvertApp] Writing 352950 bytes to __results__.html\n"}
+]

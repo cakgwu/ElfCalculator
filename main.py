@@ -304,7 +304,15 @@ def cmd_merge(a):
     before = store.total(puzzles)
     for path in a.files:
         n = 0
-        for pid, prog in load_submission(path).items():
+        if not os.path.exists(path):
+            print(f"{path}: NOT FOUND - skipped")
+            continue
+        try:
+            sub = load_submission(path)
+        except (ValueError, OSError) as e:
+            print(f"{path}: cannot read ({e}) - skipped")
+            continue
+        for pid, prog in sub.items():
             if pid in by_id and store.offer(by_id[pid], prog):
                 n += 1
         print(f"{path}: {n} improvements")
