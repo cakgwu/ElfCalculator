@@ -37,7 +37,8 @@ class Builder:
                  gcd_seed=False, rng=None, scan_limit=48, kit=0, div_scan=64, residual=True, res_weight=0.6, closer3=True,
                  split=True, split_min=10 ** 6, split_tries=12, split_margin=0,
                  keep_targets=False, hubs=None, wide_res=False, wide_min=10 ** 10,
-                 wide_keep=6, cong=0, factor_move=True, factor_min=1000):
+                 wide_keep=6, cong=0, factor_move=True, factor_min=1000,
+                 joint=False, joint_owners=8, joint_min_gain=1):
         self.p = puzzle
         self.m = Machine(puzzle)
         self.m.keep_targets = keep_targets
@@ -60,6 +61,9 @@ class Builder:
         self.cong = cong
         self.factor_move = factor_move
         self.factor_min = factor_min
+        self.joint = joint
+        self.joint_owners = joint_owners
+        self.joint_min_gain = joint_min_gain
         self._use3 = False
         self.closer3 = closer3
         self.split = split
@@ -504,6 +508,124 @@ class Builder:
                 self.build(x)
         self._protect(vals)  # kit values stay resident
 
+    # ------------------------------------------------------------ joint search
+    def _ok_new(self, y):
+        m = self.m
+        return 0 < y <= m.limit and y not in m.pool and m.one_step(y) is not None
+
+    def _two_step_all(self, t, cap=8):
+        """All helpers y (one step from the pool, not yet in it) that make t one step away."""
+        m = self.m
+        out = set()
+        if t % 2 == 0 and self._ok_new(t // 2):
+            out.add(t // 2)
+        r = math.isqrt(t)
+        if r * r == t and self._ok_new(r):
+            out.add(r)
+        for c in m.pool:
+            for y in (t - c, t + c, c - t, t // c if t % c == 0 else 0, t * c,
+                      c // t if c % t == 0 else 0):
+                if self._ok_new(y):
+                    out.add(y)
+                    if len(out) >= cap:
+                        return out
+        return out
+
+    def _one_with(self, t, h):
+        """Is t one step away once h is added to the pool?"""
+        m = self.m
+        w = m.pool
+        if m.one_step(t) is not None:
+            return True
+        if t == 2 * h or t == h * h or t == 1:
+            return True
+        return ((t - h) in w or (h - t) in w or (t % h == 0 and t // h in w)
+                or (t * h) in w or (h % t == 0 and h // t in w) or (t + h) in w)
+
+    def _two_with(self, t, h):
+        """Is t at most two steps away once h is in the pool?"""
+        m = self.m
+        if self._one_with(t, h):
+            return 1
+        lim = m.limit
+        for c in list(m.pool) + [h]:
+            for y in (t - c, t + c, c - t, t // c if t % c == 0 else 0, t * c,
+                      c // t if c % t == 0 else 0):
+                if 0 < y <= lim and self._one_with(y, h):
+                    return 2
+        return None
+
+    def _plan_helpers(self, plan):
+        """First one or two values a plan would create (candidate shared helpers)."""
+        m = self.m
+        _, base, steps = plan
+        out = []
+        if not m.has(base) and m.one_step(base) is not None:
+            out.append(base)
+        acc = base
+        for kind, B, rr, sign in reversed(steps[-2:]):
+            if kind in ("res", "res2"):
+                for z in (B, rr):
+                    if not m.has(z) and m.one_step(z) is not None:
+                        out.append(z)
+                if m.has(B) and m.has(rr) and B * rr <= m.limit:
+                    out.append(B * rr)
+            elif kind == "mul" and m.has(B) and m.has(acc) and acc * B <= m.limit:
+                out.append(acc * B)
+            if rr and kind not in ("res", "res2", "rsum") and not m.has(rr) \
+                    and m.one_step(rr) is not None:
+                out.append(rr)
+            break
+        return out
+
+    def _joint_step(self):
+        """Pick the next value to build by its benefit to *all* remaining targets.
+        Returns True if a shared helper was built, False to fall back to normal choice."""
+        m = self.m
+        rem = sorted(m.remaining)
+        if len(rem) > self.scan_limit:
+            rem = sorted(self.rng.sample(rem, self.scan_limit))
+        # level 1: a helper that makes several targets one step away
+        count = {}
+        for t in rem:
+            for y in self._two_step_all(t):
+                count[y] = count.get(y, 0) + 1
+        if count:
+            h, c = max(count.items(), key=lambda kv: (kv[1], -kv[0]))
+            if c >= 2:
+                self.build(h)
+                return True
+        # level 2: helpers on the cheapest plans, scored over all targets
+        plans = {}
+        for t in rem:
+            if m.two_step(t) is not None:
+                continue
+            try:
+                plans[t] = self.plan(t, width=max(2, self.W // 2))
+            except BuildError:
+                continue
+        if not plans:
+            return False
+        owners = sorted(plans, key=lambda t: plans[t][0])[:self.joint_owners]
+        best = None
+        for owner in owners:
+            for h in self._plan_helpers(plans[owner]):
+                if not self._ok_new(h):
+                    continue
+                gain = 0
+                for t, pl in plans.items():
+                    if t == owner or pl[0] <= 2:
+                        continue
+                    k = self._two_with(t, h)
+                    if k is not None:
+                        gain += pl[0] - k
+                if gain > 0 and (best is None or gain > best[0]):
+                    best = (gain, h)
+        if best is not None and best[0] >= self.joint_min_gain:
+            self.build(best[1])
+            return True
+        return False
+
     def solve(self):
         m = self.m
         if self.gcd_seed and m.remaining:
@@ -526,7 +648,8 @@ class Builder:
                         progress = True
             if not m.remaining:
                 break
-            self.build(self._choose())
+            if not (self.joint and self._joint_step()):
+                self.build(self._choose())
             if len(m.program) > 4096:
                 raise BuildError("program too long")
         return m.program

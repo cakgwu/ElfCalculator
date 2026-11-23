@@ -23,6 +23,7 @@ BASE_VARIANTS = [
     dict(policy="cheap", beam_width=8, kit="wide", split=False),
     dict(policy="cheap", beam_width=8, kit="wide", hubs="factor"),
     dict(policy="cheap", beam_width=12, kit="wide2", hubs="factor"),
+    dict(policy="cheap", beam_width=8, kit="wide", joint=True),
 ]
 
 
@@ -62,6 +63,7 @@ def random_variant(rng):
         keep_targets=rng.random() < 0.15,
         hubs=rng.choice([None, None, "auto", "auto2", "factor", "factor"]),
         cong=rng.choice([0, 0, 0, 0, 2, 4]),
+        joint=rng.random() < 0.25,
     )
 
 

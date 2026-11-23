@@ -143,6 +143,21 @@ class TestV15Factor(unittest.TestCase):
         self.assertTrue(validate_program(p, prog).ok)
 
 
+class TestV16Joint(unittest.TestCase):
+    def test_joint_valid(self):
+        from elfcalc.solver import Builder
+        for p in make_puzzles(10, seed=21):
+            prog = Builder(p, kit="wide", joint=True).solve()
+            self.assertTrue(validate_program(p, prog).ok, p.id)
+
+    def test_shared_two_step_helper(self):
+        from elfcalc.solver import Builder
+        # 1000 is one step from {10} (10*10*... no): give 100 as a start so 1000 = 100*10
+        p = P([10, 100], [1003, 1007, 1011])   # all three are 1000 + (3|7|11)
+        prog = Builder(p, kit=0, joint=True).solve()
+        self.assertTrue(validate_program(p, prog).ok)
+
+
 class TestIO(unittest.TestCase):
     def test_roundtrip(self):
         ps = make_puzzles(4, seed=1)

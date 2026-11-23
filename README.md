@@ -1,4 +1,4 @@
-# ElfCalculator V1.5
+# ElfCalculator V1.6
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. No third-party packages.
@@ -73,7 +73,8 @@ Each builder grows a shared value pool on a 48-register machine:
 9. **Prune.** Drop any instruction whose removal keeps the program valid. Every removal is checked by full replay.
 10. **Polish** (`elfcalc/rewrite.py`). Dependency-graph rewriting. The program is lifted to its list of values. Every value gets *all* its derivations from earlier values, not just the one used. A helper value is dropped if everything that used it can be re-derived from what remains. Registers are reassigned from scratch with liveness analysis, then the program is replay-validated. Optional `--merge` replaces two helpers by one new value (slow, small gain).
 11. **Factoring** (`elfcalc/factor.py`). Every target is prime-factored (Miller-Rabin + Pollard rho; all 32,196 targets in about 2 s). `find_factor_hubs` finds exact factors shared by 2+ targets, of any size and with any cofactor. Portfolio variants build those first. The factor move `t = H × (t/H)` is tried for any register value `H ≥ 1000` that divides the target. `analyze` shows the structure.
-12. **Rebuild.** For each target: remove it and the helpers only it needed, then rebuild it at the end of the program from the *final* value pool in 1–2 instructions. Early targets were built from a small pool; the final pool is much richer.
+12. **Joint helper selection** (`joint=True` variants). Before building the next target, look for a helper value that makes *several* remaining targets one step away, or that brings other targets within two steps of the pool. Build it if it pays across targets.
+13. **Rebuild.** For each target: remove it and the helpers only it needed, then rebuild it at the end of the program from the *final* value pool in 1–2 instructions. Early targets were built from a small pool; the final pool is much richer.
 
 ## 5. Project layout
 
@@ -110,3 +111,4 @@ submissions/         submission.csv
 - **V1.3.1** – `solve` prints one line per puzzle (result, variants, running total, elapsed, ETA). `--seed 0` runs the fixed variants first; any other seed goes straight to new random variants, so repeated runs explore new ground.
 - **V1.4** – Dependency-graph rewriting (`polish`): re-derive values from any earlier value, drop redundant helpers, reassign registers, replay-validate. Rebuild step: re-make each target from the final value pool. New `polish` command. Both run automatically inside `solve`. Measured: practice −1.7%, scored store 201,239 → 197,530 in under a minute. Congruence search added as a rare random variant (no measured gain). Exact search for small puzzles evaluated and dropped: only 11 puzzles are within 3 instructions of the floor.
 - **V1.5** – Prime factorization of all targets; exact shared-factor hubs with no cofactor limit; factor move in the solver; `analyze` command. Measured: 11% of scored large targets share an exact factor ≥ 1,000 with another target, but 59% of those factors have only 4 digits, so savings are small. Single variant on structured families −0.9%; full portfolio within noise (best-of-both −0.06%). Kept as extra variants.
+- **V1.6** – Joint helper selection across targets as a portfolio variant (−0.4% single-variant). Measured finding: a helper built for one target brings another target within two steps only about 1% of the time (3 of 251 decisions), so shared shortcuts are rare in this data. A full re-planning lookahead was tested and rejected: worse on 5 of 6 puzzles, because it steers by rough cost estimates.
