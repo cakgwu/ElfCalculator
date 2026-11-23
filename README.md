@@ -102,7 +102,24 @@ submissions/         submission.csv
 - `BASE_VARIANTS` and `random_variant()` in `elfcalc/optimize.py`. Policy, `beam_width`, `weight` (beam heuristic), `gcd_seed`, `kit`.
 - `Builder` options: `div_scan` (divisor scan, 64), `residual` (near-product moves, on), `res_weight` (0.6), `split` / `split_min` / `split_tries` (tree split, on / 10^6 / 12), `closer3` (on), `keep_targets` (evict built targets last, off), `wide_res` (u·w ± r near-products of two one-step values for x ≥ 10^10; off – slower, no gain measured), `hubs`.
 
-## 7. Version history
+## 7. Public submission merge log
+
+Merged public Kaggle notebook outputs into the store with `merge`. Every program is replay-validated, and the shortest valid program per puzzle is kept.
+
+| Date | Source notebook | Author | Public LB | Files merged |
+|---|---|---|---|---|
+| 2026-11-22 | Santa 2026, Source-Aware Frontier, LB 130,890 | goodpjw2008 | 130,890 | `submission.csv` (saved as `pub_frontier.csv`), `submission_live_merge.csv` (saved as `pub_live_merge.csv`) |
+
+Command:
+```
+python main.py merge pub_frontier.csv pub_live_merge.csv
+python main.py polish
+python main.py validate
+```
+
+Rules note (Kaggle Rules C5d, B7, C14): code shared publicly with all participants may be used, so merged programs are fine for leaderboard ranking. A prize claim needs code that generates the winning submission and a warranty that the submission is the participant's own original work. A merged public submission alone would not satisfy that.
+
+## 8. Version history
 
 - **V1.0** – Initial release. Validator, best store, portfolio builder (quick hits, two-step, backward beam with multiply/double/square/divisor moves, gcd and digit-kit seeds), pruning, CLI, PyCharm run configurations, tests.
 - **V1.1** – Windows fix: store save retries when Defender/PyCharm briefly locks `best_programs.json` (WinError 5/32), then falls back to a direct write. `results/`, `submissions/`, `data/` created automatically. `validate` explains a missing submission file.
