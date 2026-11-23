@@ -12,6 +12,7 @@ earlier values (a op b), not just the one the builder used. Then:
   3. lower - registers are reassigned from scratch with liveness analysis and
              the result is replay-validated. Invalid or longer -> keep original.
 """
+import math
 from .validator import apply_op, is_valid
 
 OPS = ("+", "-", "*", "/")
@@ -395,3 +396,158 @@ def rebuild(puzzle, program, rounds=3):
 
 def tail_derivs(tail):
     return [(op, a, b) for _, op, a, b in tail]
+
+
+# --------------------------------------------------------------------------
+# Window re-optimizer: replace internal helpers by fewer new ones
+# --------------------------------------------------------------------------
+def _one_from(t, S):
+    """Is t one instruction from the set S?"""
+    for a in S:
+        b = t - a
+        if 0 < b <= a and b in S:
+            return True
+        b = a - t
+        if b > 0 and b in S:
+            return True
+        if t % a == 0 and t // a in S:
+            return True
+        if t * a in S:
+            return True
+    return False
+
+
+def _closure(outputs, S):
+    """Can every value in `outputs` be produced (in some order) from S plus each other?"""
+    S = set(S)
+    pending = list(outputs)
+    progress = True
+    while pending and progress:
+        progress = False
+        for o in list(pending):
+            if _one_from(o, S):
+                S.add(o)
+                pending.remove(o)
+                progress = True
+    return not pending
+
+
+def _helper_candidates(outputs, S, limit, cap):
+    """Values y one step from S that make some output one step away."""
+    cand = []
+    seen = set()
+    Sl = list(S)
+    for o in outputs:
+        for a in Sl + list(outputs):
+            for y in (o - a, o + a, a - o, o * a if o * a <= limit else 0,
+                      o // a if o % a == 0 else 0, a // o if a % o == 0 else 0):
+                if y > 0 and y not in S and y not in seen:
+                    seen.add(y)
+                    if _one_from(y, S):
+                        cand.append(y)
+                        if len(cand) >= cap:
+                            return cand
+        for y in ((o // 2) if o % 2 == 0 else 0, math.isqrt(o)):
+            if y > 0 and y not in S and y not in seen and _one_from(y, S):
+                seen.add(y)
+                cand.append(y)
+    return cand
+
+
+def reopt(puzzle, program, window=6, cap=300, time_limit=None):
+    """Slide a window over the program's values. Inside it, the values that must
+    survive are targets and values used after the window; the rest are internal
+    helpers. Try to rebuild the survivors with fewer helpers (0, then 1) placed
+    at the window start. Every accepted change keeps the whole program derivable;
+    the final program is lowered and replay-validated."""
+    import time as _t
+    t0 = _t.time()
+    order = _values(puzzle, program)
+    g = _Graph(puzzle, order)
+    kept = list(order)
+    targets = set(puzzle.targets)
+    starts = list(dict.fromkeys(puzzle.starting_values))
+    limit = puzzle.value_limit
+    i = 0
+    changed_any = False
+    while i < len(kept):
+        if time_limit and _t.time() - t0 > time_limit:
+            break
+        win = kept[i:i + window]
+        later = kept[i + window:]
+        S = set(starts) | set(kept[:i])
+        # values needed after the window: targets, and operands of later values
+        # a window helper must survive if some later value has no derivation without it
+        outputs = [v for v in win if v in targets]
+        helpers = [v for v in win if v not in targets]
+        hs = set(helpers)
+        must = set()
+        for v in later:
+            ds = g.alld.get(v, [])
+            uses = [{a, b} & hs for _, a, b in ds]
+            if ds and all(uses):
+                if len(ds) == 1 or len(set().union(*uses)) == 1:
+                    must |= set().union(*uses)
+                else:
+                    must |= uses[0]
+        outputs += [h for h in helpers if h in must]
+        internal = [v for v in helpers if v not in outputs]
+        if len(internal) < 1:
+            i += 1
+            continue
+        best = None
+        if _closure(outputs, S):
+            best = []
+        elif len(internal) >= 2:
+            for y in _helper_candidates([o for o in outputs if not _one_from(o, S)][:3], S, limit, cap):
+                if _closure(outputs, S | {y}):
+                    best = [y]
+                    break
+        if best is not None and len(best) < len(internal):
+            new_win = best + _order_outputs(outputs, S | set(best))
+            trial = kept[:i] + new_win + later
+            if _valid_order(trial, starts):
+                kept = trial
+                g = _Graph(puzzle, kept)
+                changed_any = True
+                continue          # re-examine the same position
+        i += 1
+    if not changed_any:
+        return program
+    prog = lower(puzzle, kept)
+    if prog is not None and len(prog) < len(program) and is_valid(puzzle, prog):
+        return prog
+    return program
+
+
+def _ops_of(v, g):
+    out = set()
+    for _, a, b in g.alld.get(v, []):
+        out.add(a)
+        out.add(b)
+    return out
+
+
+def _order_outputs(outputs, S):
+    S = set(S)
+    res = []
+    pending = list(outputs)
+    while pending:
+        for o in list(pending):
+            if _one_from(o, S):
+                res.append(o)
+                S.add(o)
+                pending.remove(o)
+                break
+        else:
+            return res + pending
+    return res
+
+
+def _valid_order(values, starts):
+    S = set(starts)
+    for v in values:
+        if v not in S and not _one_from(v, S):
+            return False
+        S.add(v)
+    return True

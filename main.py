@@ -5,6 +5,8 @@ Commands (run `python main.py <command> -h` for options):
   validate  replay a submission CSV against the official rules and score it
   analyze   factor every target, report shared factors per puzzle
   polish    rewrite stored programs (re-derive values, drop redundant ones)
+  reopt     window re-optimizer on stored programs (shorter helper chains)
+  restore   list / restore automatic store backups (made before merge, polish, solve, reopt)
   merge     fold other submission CSVs into the best store (keeps shorter valid)
   export    write a submission from the best store (sample_submission fills gaps)
   stats     score breakdown of the best store (by family when practice data)
@@ -97,6 +99,9 @@ def cmd_solve(a):
         todo = sorted(todo, key=lambda p: -_gap(store, p))[:a.worst]
     if a.limit:
         todo = todo[:a.limit]
+    bk = store.backup("solve")
+    if bk:
+        print(f"backup: {bk}")
     before = store.total(puzzles)
     print(f"ElfCalculator {__version__}: {len(todo)} puzzles, {a.seconds}s each, "
           f"{a.workers} worker(s), store total={before:,}")
@@ -147,6 +152,9 @@ def cmd_polish(a):
     puzzles = load_puzzles(a.puzzles)
     store = BestStore(a.store)
     todo = [p for p in puzzles if p.id in store.programs]
+    bk = store.backup("polish")
+    if bk:
+        print(f"backup: {bk}")
     before = store.total(puzzles)
     print(f"ElfCalculator {__version__}: polishing {len(todo)} stored programs "
           f"(merge={'on' if a.merge else 'off'}), total={before:,}")
@@ -203,6 +211,73 @@ def cmd_analyze(a):
           f"factor >= {a.min_factor:,} with another target ({100 * tot_s / max(tot_t, 1):.1f}%)")
 
 
+def cmd_restore(a):
+    """List store backups, or restore one (default: the most recent)."""
+    import glob
+    import shutil
+    folder = os.path.join(os.path.dirname(os.path.abspath(a.store)), "backups")
+    files = sorted(glob.glob(os.path.join(folder, "*.json")))
+    if not files:
+        print(f"no backups in {folder}")
+        return
+    puzzles = load_puzzles(a.puzzles)
+    for k, f in enumerate(files, 1):
+        print(f"  [{k}] {os.path.basename(f)}  total={BestStore(f).total(puzzles):,}")
+    if a.list:
+        return
+    pick = files[-1] if a.n is None else files[a.n - 1]
+    cur = BestStore(a.store)
+    keep = cur.backup("restore")
+    shutil.copy2(pick, a.store)
+    print(f"restored {os.path.basename(pick)} -> {a.store}"
+          + (f"  (current store saved as {os.path.basename(keep)})" if keep else ""))
+    _export(puzzles, BestStore(a.store), a.out, a.sample)
+
+
+def _reopt_job(args):
+    from elfcalc.rewrite import reopt
+    puzzle, prog, seconds = args
+    return puzzle.id, reopt(puzzle, prog, time_limit=seconds)
+
+
+def cmd_reopt(a):
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    todo = [p for p in puzzles if p.id in store.programs]
+    if a.limit:
+        todo = todo[:a.limit]
+    bk = store.backup("reopt")
+    if bk:
+        print(f"backup: {bk}")
+    before = store.total(puzzles)
+    print(f"ElfCalculator {__version__}: window re-optimizing {len(todo)} programs, "
+          f"up to {a.seconds}s each, total={before:,}")
+    by_id = {p.id: p for p in puzzles}
+    jobs = [(p, store.programs[p.id], a.seconds) for p in todo]
+    t0, done, improved = time.time(), 0, 0
+    pool = Pool(a.workers) if a.workers > 1 else None
+    results = pool.imap_unordered(_reopt_job, jobs) if pool else map(_reopt_job, jobs)
+    try:
+        for pid, prog in results:
+            done += 1
+            old = len(store.programs[pid])
+            if store.offer(by_id[pid], prog):
+                improved += 1
+                print(f"  [{done}/{len(todo)}] {pid}: {old} -> {len(prog)}  "
+                      f"total={store.total(puzzles):,}", flush=True)
+            if done % 25 == 0:
+                store.save()
+                print(f"  ... {done}/{len(todo)} done, total={store.total(puzzles):,}, "
+                      f"{time.time() - t0:.0f}s", flush=True)
+    finally:
+        if pool:
+            pool.terminate()
+        store.save()
+    print(f"store total {before:,} -> {store.total(puzzles):,} ({improved} improved, "
+          f"{time.time() - t0:.0f}s)")
+    _export(puzzles, store, a.out, a.sample)
+
+
 def cmd_validate(a):
     if not os.path.exists(a.submission):
         sys.exit(f"submission not found: {a.submission}\n"
@@ -223,6 +298,9 @@ def cmd_merge(a):
     puzzles = load_puzzles(a.puzzles)
     by_id = {p.id: p for p in puzzles}
     store = BestStore(a.store)
+    bk = store.backup("merge")
+    if bk:
+        print(f"backup: {bk}")
     before = store.total(puzzles)
     for path in a.files:
         n = 0
@@ -307,6 +385,19 @@ def main(argv=None):
     s.add_argument("--merge", action="store_true", help="also try 2-for-1 merges (much slower)")
     s.add_argument("--no-export", action="store_true")
     s.set_defaults(fn=cmd_polish)
+
+    s = sub.add_parser("restore", help="list or restore store backups")
+    common(s)
+    s.add_argument("--list", action="store_true", help="only list backups")
+    s.add_argument("--n", type=int, help="backup number from --list (default: latest)")
+    s.set_defaults(fn=cmd_restore)
+
+    s = sub.add_parser("reopt", help="window re-optimizer on stored programs")
+    common(s)
+    s.add_argument("--seconds", type=float, default=30.0, help="max time per puzzle")
+    s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    s.add_argument("--limit", type=int)
+    s.set_defaults(fn=cmd_reopt)
 
     s = sub.add_parser("analyze", help="factor targets; report shared factors")
     s.add_argument("--puzzles", default=D_PUZZLES)

@@ -63,6 +63,20 @@ class BestStore:
             with open(path, encoding="utf-8") as f:
                 self.programs = json.load(f)
 
+    def backup(self, tag):
+        """Copy the store file to results/backups/<name>_<timestamp>_<tag>.json."""
+        import shutil
+        import datetime
+        if not os.path.exists(self.path):
+            return None
+        folder = os.path.join(os.path.dirname(os.path.abspath(self.path)), "backups")
+        os.makedirs(folder, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        base = os.path.splitext(os.path.basename(self.path))[0]
+        dest = os.path.join(folder, f"{base}_{stamp}_before_{tag}.json")
+        shutil.copy2(self.path, dest)
+        return dest
+
     def offer(self, puzzle, program):
         """Accept program if valid and shorter. Returns True if improved."""
         cur = self.programs.get(puzzle.id)

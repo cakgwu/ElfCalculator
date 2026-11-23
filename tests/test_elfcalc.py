@@ -158,6 +158,28 @@ class TestV16Joint(unittest.TestCase):
         self.assertTrue(validate_program(p, prog).ok)
 
 
+class TestV17(unittest.TestCase):
+    def test_reopt_never_worse_and_valid(self):
+        from elfcalc.rewrite import reopt
+        from elfcalc.solver import Builder
+        for p in make_puzzles(8, seed=31):
+            prog = Builder(p, kit=8).solve()
+            out = reopt(p, prog, time_limit=5)
+            self.assertTrue(validate_program(p, out).ok, p.id)
+            self.assertLessEqual(len(out), len(prog))
+
+    def test_backup_file_created(self):
+        with tempfile.TemporaryDirectory() as d:
+            ps = make_puzzles(2, seed=5)
+            store = BestStore(os.path.join(d, "best.json"))
+            for p in ps:
+                store.offer(p, solve_puzzle(p, time_limit=0.1, max_variants=1)[0])
+            store.save()
+            bk = store.backup("test")
+            self.assertTrue(os.path.exists(bk))
+            self.assertEqual(BestStore(bk).total(ps), store.total(ps))
+
+
 class TestIO(unittest.TestCase):
     def test_roundtrip(self):
         ps = make_puzzles(4, seed=1)
