@@ -37,7 +37,7 @@ class Builder:
                  gcd_seed=False, rng=None, scan_limit=48, kit=0, div_scan=64, residual=True, res_weight=0.6, closer3=True,
                  split=True, split_min=10 ** 6, split_tries=12, split_margin=0,
                  keep_targets=False, hubs=None, wide_res=False, wide_min=10 ** 10,
-                 wide_keep=6, cong=0):
+                 wide_keep=6, cong=0, factor_move=True, factor_min=1000):
         self.p = puzzle
         self.m = Machine(puzzle)
         self.m.keep_targets = keep_targets
@@ -58,6 +58,8 @@ class Builder:
         self.wide_min = wide_min
         self.wide_keep = wide_keep
         self.cong = cong
+        self.factor_move = factor_move
+        self.factor_min = factor_min
         self._use3 = False
         self.closer3 = closer3
         self.split = split
@@ -314,12 +316,40 @@ class Builder:
             cost, base, steps = self.plan(v)
         finally:
             self._use3 = False
+        if self.factor_move and depth < 6:
+            fm = self.best_factor(v, cost)
+            if fm is not None:
+                H, q = fm
+                added = self._protect([H])
+                try:
+                    self.build(q, depth + 1)
+                    if not m.has(H):
+                        self.build(H, depth + 1)
+                    m.emit("*", q, H)
+                finally:
+                    self._unprotect(added)
+                return
         if self.split and depth < 4 and v > self.split_min:
             sp = self.best_split(v, cost)
             if sp is not None:
                 self.build_split(v, sp, depth)
                 return
         self.replay(base, steps, depth)
+
+    def best_factor(self, v, chain_cost):
+        """Exact factor move: v = H * q with H a register value (>= factor_min)."""
+        m = self.m
+        best = None
+        for H in m.pool:
+            if H >= self.factor_min and H < v and v % H == 0:
+                q = v // H
+                try:
+                    c = 1 + self.est(q)
+                except BuildError:
+                    continue
+                if c < chain_cost and (best is None or c < best[0]):
+                    best = (c, H, q)
+        return None if best is None else best[1:]
 
     def best_split(self, v, chain_cost):
         """Tree move v = q*B +/- r (B in pool): q and r are built independently.

@@ -3,6 +3,7 @@
 Commands (run `python main.py <command> -h` for options):
   solve     run the solver portfolio, update the best store, write a submission
   validate  replay a submission CSV against the official rules and score it
+  analyze   factor every target, report shared factors per puzzle
   polish    rewrite stored programs (re-derive values, drop redundant ones)
   merge     fold other submission CSVs into the best store (keeps shorter valid)
   export    write a submission from the best store (sample_submission fills gaps)
@@ -172,6 +173,36 @@ def cmd_polish(a):
         _export(puzzles, store, a.out, a.sample)
 
 
+def cmd_analyze(a):
+    """Factor every target up front and report shared factors per puzzle."""
+    from math import gcd
+    from elfcalc.factor import fmt
+    from elfcalc.structure import find_factor_hubs
+    puzzles = load_puzzles(a.puzzles)
+    if a.ids:
+        want = set(a.ids.split(","))
+        puzzles = [p for p in puzzles if p.id in want]
+    tot_t = tot_s = 0
+    for p in puzzles:
+        T = sorted(set(p.targets) - set(p.starting_values))
+        shared = 0
+        for i, t in enumerate(T):
+            if t >= 10 ** 6 and any(gcd(t, u) >= a.min_factor for j, u in enumerate(T) if j != i):
+                shared += 1
+        hubs = find_factor_hubs(p, min_factor=a.min_factor)
+        tot_t += len(T)
+        tot_s += shared
+        if a.verbose or a.ids:
+            print(f"{p.id}  starts={p.starting_values}  targets={len(T)}  sharing a factor>={a.min_factor}: {shared}")
+            for t in T:
+                print(f"    {t} = {fmt(t)}")
+            for H in hubs:
+                cov = [t for t in T if t % H == 0 and t != H]
+                print(f"  hub {H} = {fmt(H)} divides {len(cov)} targets")
+    print(f"{len(puzzles)} puzzles, {tot_t:,} targets, {tot_s:,} large targets share an exact "
+          f"factor >= {a.min_factor:,} with another target ({100 * tot_s / max(tot_t, 1):.1f}%)")
+
+
 def cmd_validate(a):
     if not os.path.exists(a.submission):
         sys.exit(f"submission not found: {a.submission}\n"
@@ -276,6 +307,13 @@ def main(argv=None):
     s.add_argument("--merge", action="store_true", help="also try 2-for-1 merges (much slower)")
     s.add_argument("--no-export", action="store_true")
     s.set_defaults(fn=cmd_polish)
+
+    s = sub.add_parser("analyze", help="factor targets; report shared factors")
+    s.add_argument("--puzzles", default=D_PUZZLES)
+    s.add_argument("--ids", help="comma-separated puzzle ids (prints full factorizations)")
+    s.add_argument("--min-factor", type=int, default=1000)
+    s.add_argument("--verbose", action="store_true", help="print every puzzle")
+    s.set_defaults(fn=cmd_analyze)
 
     s = sub.add_parser("validate")
     s.add_argument("--puzzles", default=D_PUZZLES)

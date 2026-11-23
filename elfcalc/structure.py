@@ -55,3 +55,46 @@ def find_hubs(puzzle, kmax=256, tol=2000, min_cover=3, max_hubs=6, min_hub=10 **
         if len(hubs) >= max_hubs:
             break
     return hubs
+
+
+def find_factor_hubs(puzzle, min_factor=1000, min_cover=2, max_hubs=12):
+    """Exact shared factors of any size (no limit on the cofactor).
+
+    Candidates are pairwise gcds of targets (and gcds of those gcds, so a factor
+    shared by many targets is found even when pairs share more). A hub is kept
+    if it divides at least `min_cover` targets that no earlier hub already
+    covers better. Returns hubs smallest first (so small hubs can help build
+    the larger ones)."""
+    from math import gcd
+    starts = set(puzzle.starting_values)
+    T = sorted(t for t in set(puzzle.targets) - starts if t >= min_factor)
+    cands = set()
+    for i in range(len(T)):
+        for j in range(i + 1, len(T)):
+            g = gcd(T[i], T[j])
+            if g >= min_factor and g not in (T[i], T[j]):
+                cands.add(g)
+    for g in list(cands):           # gcds of gcds: factors shared more widely
+        for h in list(cands):
+            k = gcd(g, h)
+            if k >= min_factor:
+                cands.add(k)
+    scored = []
+    for H in cands:
+        cov = frozenset(t for t in T if t % H == 0 and t != H)
+        if len(cov) >= min_cover:
+            # value: digits saved ~ log10(H) per covered target beyond the first
+            scored.append(((len(cov) - 1) * len(str(H)), H, cov))
+    scored.sort(reverse=True)
+    hubs, chosen = [], []
+    for score, H, cov in scored:
+        if H in puzzle.targets or H in starts:
+            continue
+        # redundant: a factor of an already chosen hub that covers the same targets
+        if any(cov <= cov2 and H2 % H == 0 for H2, cov2 in chosen):
+            continue
+        hubs.append(H)
+        chosen.append((H, cov))
+        if len(hubs) >= max_hubs:
+            break
+    return sorted(hubs)

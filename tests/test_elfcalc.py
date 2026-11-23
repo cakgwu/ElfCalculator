@@ -123,6 +123,26 @@ class TestV14Rewrite(unittest.TestCase):
         self.assertTrue(validate_program(P([2], [16], regs=4), prog).ok)
 
 
+class TestV15Factor(unittest.TestCase):
+    def test_factorize(self):
+        from math import prod
+        from elfcalc.factor import factorize, is_prime
+        for n in [1, 2, 555, 120780, 2 ** 61 - 1, 1000000007 * 998244353, 10 ** 18, 999999999999999989]:
+            f = factorize(n)
+            self.assertEqual(prod(p ** e for p, e in f), n)
+            self.assertTrue(all(is_prime(p) for p, _ in f))
+
+    def test_factor_hubs_and_move(self):
+        from elfcalc.solver import Builder
+        from elfcalc.structure import find_factor_hubs
+        a, b, c = 1000003, 777781, 999331
+        p = P([3, 7], sorted([a * b, a * c, b * c, 12345]), 10 ** 13)
+        hubs = find_factor_hubs(p)
+        self.assertTrue({a, b, c} <= set(hubs))
+        prog = Builder(p, kit="wide", hubs=hubs).solve()
+        self.assertTrue(validate_program(p, prog).ok)
+
+
 class TestIO(unittest.TestCase):
     def test_roundtrip(self):
         ps = make_puzzles(4, seed=1)
