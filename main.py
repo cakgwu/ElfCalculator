@@ -26,6 +26,7 @@ from elfcalc.puzzle import load_puzzles
 from elfcalc.submission import (BestStore, load_submission, score_submission,
                                 write_submission)
 
+# Default paths, relative to the project folder.
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(ROOT, "data")
 D_PUZZLES = os.path.join(DATA, "puzzles.csv")
@@ -36,18 +37,44 @@ D_OUT = os.path.join(ROOT, "submissions", "submission.csv")
 
 # ------------------------------------------------------------------ helpers
 def _worker(args):
+    """Solve one puzzle in a worker process.
+
+    Args:
+        args (tuple): (puzzle, seconds, seed, incumbent program or None).
+
+    Returns:
+        tuple[str, list[list] | None, dict]: Puzzle id, best program and run info.
+    """
     puzzle, seconds, seed, incumbent = args
     prog, info = solve_puzzle(puzzle, time_limit=seconds, seed=seed, incumbent=incumbent)
     return puzzle.id, prog, info
 
 
 def _gap(store, p):
+    """Distance of a puzzle's stored program from its lower bound.
+
+    Args:
+        store (BestStore): Program store.
+        p (Puzzle): Puzzle.
+
+    Returns:
+        int: Program length minus lower bound (very large if no program is stored).
+    """
     cur = store.programs.get(p.id)
     lb = p.lower_bound if p.lower_bound >= 0 else p.trivial_lower_bound
     return (len(cur) if cur is not None else 10 ** 9) - lb
 
 
 def _size(store, p):
+    """Size of a puzzle for time budgeting.
+
+    Args:
+        store (BestStore): Program store.
+        p (Puzzle): Puzzle.
+
+    Returns:
+        int: Stored program length, or a rough guess from the target sizes.
+    """
     cur = store.programs.get(p.id)
     if cur is not None:
         return len(cur)
@@ -55,8 +82,19 @@ def _size(store, p):
 
 
 def _budgets(todo, store, seconds, flat=False, lo=0.25, hi=6.0):
-    """Split the total budget (seconds x puzzles) in proportion to puzzle size,
-    so big puzzles (where the instructions are) get more time."""
+    """Split the total time budget in proportion to puzzle size.
+
+    Args:
+        todo (list[Puzzle]): Puzzles to solve.
+        store (BestStore): Program store (gives current sizes).
+        seconds (float): Average seconds per puzzle.
+        flat (bool): Give every puzzle the same time instead.
+        lo (float): Minimum share (multiple of `seconds`).
+        hi (float): Maximum share (multiple of `seconds`).
+
+    Returns:
+        dict[str, float]: Seconds per puzzle id.
+    """
     if flat or not todo:
         return {p.id: seconds for p in todo}
     sizes = {p.id: _size(store, p) for p in todo}
@@ -66,6 +104,19 @@ def _budgets(todo, store, seconds, flat=False, lo=0.25, hi=6.0):
 
 
 def _export(puzzles, store, out, sample_path):
+    """Write a submission from the store, filling gaps from the sample file.
+
+    Nothing is written if any program is missing or invalid.
+
+    Args:
+        puzzles (list[Puzzle]): All puzzles.
+        store (BestStore): Program store.
+        out (str): Output CSV path.
+        sample_path (str | None): Sample submission used for missing puzzles.
+
+    Returns:
+        int | None: The score, or None if the submission was not written.
+    """
     programs = dict(store.programs)
     missing = [p.id for p in puzzles if p.id not in programs]
     if missing and sample_path and os.path.exists(sample_path):
@@ -89,6 +140,15 @@ def _export(puzzles, store, out, sample_path):
 
 # ----------------------------------------------------------------- commands
 def cmd_solve(a):
+    """`solve`: run the portfolio search and update the store.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, seconds,
+            workers, seed, ids, worst, limit, no_export, flat).
+
+    Returns:
+        None
+    """
     puzzles = load_puzzles(a.puzzles)
     store = BestStore(a.store)
     todo = puzzles
@@ -143,12 +203,29 @@ def cmd_solve(a):
 
 
 def _polish_job(args):
+    """Polish and rebuild one program in a worker process.
+
+    Args:
+        args (tuple): (puzzle, program, merge flag).
+
+    Returns:
+        tuple[str, list[list]]: Puzzle id and the rewritten program.
+    """
     from elfcalc.rewrite import polish, rebuild
     puzzle, prog, merge = args
     return puzzle.id, rebuild(puzzle, polish(puzzle, prog, merge=merge))
 
 
 def cmd_polish(a):
+    """`polish`: rewrite every stored program (no new search).
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, workers,
+            merge, no_export).
+
+    Returns:
+        None
+    """
     puzzles = load_puzzles(a.puzzles)
     store = BestStore(a.store)
     todo = [p for p in puzzles if p.id in store.programs]
@@ -182,7 +259,14 @@ def cmd_polish(a):
 
 
 def cmd_analyze(a):
-    """Factor every target up front and report shared factors per puzzle."""
+    """`analyze`: factor every target and report shared factors per puzzle.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, ids, min_factor, verbose).
+
+    Returns:
+        None
+    """
     from math import gcd
     from elfcalc.factor import fmt
     from elfcalc.structure import find_factor_hubs
@@ -212,7 +296,16 @@ def cmd_analyze(a):
 
 
 def cmd_restore(a):
-    """List store backups, or restore one (default: the most recent)."""
+    """`restore`: list store backups, or restore one (default: the latest).
+
+    The current store is backed up before it is replaced.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, list, n).
+
+    Returns:
+        None
+    """
     import glob
     import shutil
     folder = os.path.join(os.path.dirname(os.path.abspath(a.store)), "backups")
@@ -235,12 +328,29 @@ def cmd_restore(a):
 
 
 def _reopt_job(args):
+    """Run the window re-optimizer on one program in a worker process.
+
+    Args:
+        args (tuple): (puzzle, program, seconds).
+
+    Returns:
+        tuple[str, list[list]]: Puzzle id and the rewritten program.
+    """
     from elfcalc.rewrite import reopt
     puzzle, prog, seconds = args
     return puzzle.id, reopt(puzzle, prog, time_limit=seconds)
 
 
 def cmd_reopt(a):
+    """`reopt`: window re-optimizer over all stored programs.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, seconds,
+            workers, limit).
+
+    Returns:
+        None
+    """
     puzzles = load_puzzles(a.puzzles)
     store = BestStore(a.store)
     todo = [p for p in puzzles if p.id in store.programs]
@@ -279,6 +389,16 @@ def cmd_reopt(a):
 
 
 def cmd_validate(a):
+    """`validate`: replay a submission CSV under the official rules and score it.
+
+    Exits with status 1 if any program is invalid or missing.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, submission).
+
+    Returns:
+        None
+    """
     if not os.path.exists(a.submission):
         sys.exit(f"submission not found: {a.submission}\n"
                  f"Run 'solve' (or 'export') first - it writes this file.")
@@ -295,6 +415,17 @@ def cmd_validate(a):
 
 
 def cmd_merge(a):
+    """`merge`: fold other submission CSVs into the store.
+
+    The shortest valid program per puzzle wins. Missing or unreadable files are
+    skipped with a warning.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, files).
+
+    Returns:
+        None
+    """
     puzzles = load_puzzles(a.puzzles)
     by_id = {p.id: p for p in puzzles}
     store = BestStore(a.store)
@@ -322,10 +453,26 @@ def cmd_merge(a):
 
 
 def cmd_export(a):
+    """`export`: write a submission from the store.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample).
+
+    Returns:
+        None
+    """
     _export(load_puzzles(a.puzzles), BestStore(a.store), a.out, a.sample)
 
 
 def cmd_stats(a):
+    """`stats`: score breakdown by family and tier, plus the largest gaps.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store).
+
+    Returns:
+        None
+    """
     puzzles = load_puzzles(a.puzzles)
     store = BestStore(a.store)
     groups = defaultdict(lambda: [0, 0, 0])
@@ -348,6 +495,14 @@ def cmd_stats(a):
 
 
 def cmd_demo(a):
+    """`demo`: solve synthetic puzzles (no Kaggle data needed).
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (n, seconds, seed).
+
+    Returns:
+        None
+    """
     puzzles = make_puzzles(a.n, seed=a.seed)
     total = lb = 0
     t0 = time.time()
@@ -361,12 +516,29 @@ def cmd_demo(a):
 
 
 def main(argv=None):
+    """Command-line entry point.
+
+    Args:
+        argv (list[str] | None): Arguments (default: sys.argv[1:]).
+
+    Returns:
+        None
+    """
     ap = argparse.ArgumentParser(prog="ElfCalculator", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=f"ElfCalculator {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(s, out=True):
+        """Add the options shared by most commands to a subparser.
+
+        Args:
+            s (argparse.ArgumentParser): Subparser.
+            out (bool): Also add --out and --sample.
+
+        Returns:
+            None
+        """
         s.add_argument("--puzzles", default=D_PUZZLES)
         s.add_argument("--store", default=D_STORE)
         if out:

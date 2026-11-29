@@ -7,11 +7,23 @@ import math
 import random
 from functools import lru_cache
 
+# Primes removed by trial division before Pollard rho runs.
 _SMALL_PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71]
+# Miller-Rabin bases; deterministic for every n < 3.3e24.
 _MR_BASES = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41)
 
 
 def is_prime(n):
+    """Deterministic Miller-Rabin primality test.
+
+    Exact for n < 3.3e24, which covers every competition value.
+
+    Args:
+        n (int): Number to test.
+
+    Returns:
+        bool: True if n is prime.
+    """
     if n < 2:
         return False
     for p in _SMALL_PRIMES:
@@ -35,7 +47,15 @@ def is_prime(n):
 
 
 def _rho(n, rng):
-    """Brent's variant of Pollard's rho: returns a non-trivial factor of composite n."""
+    """Find a non-trivial factor of a composite number (Brent's Pollard rho).
+
+    Args:
+        n (int): Composite number (must not be prime).
+        rng (random.Random): Random source for the iteration constants.
+
+    Returns:
+        int: A factor d with 1 < d < n.
+    """
     if n % 2 == 0:
         return 2
     while True:
@@ -65,7 +85,17 @@ def _rho(n, rng):
 
 @lru_cache(maxsize=1 << 16)
 def factorize(n):
-    """Prime factorization as a sorted tuple of (prime, exponent)."""
+    """Prime factorization (cached).
+
+    Args:
+        n (int): Positive integer.
+
+    Returns:
+        tuple[tuple[int, int], ...]: Sorted (prime, exponent) pairs; empty for n = 1.
+
+    Raises:
+        ValueError: If n < 1.
+    """
     if n < 1:
         raise ValueError("n must be positive")
     out = {}
@@ -88,7 +118,15 @@ def factorize(n):
 
 
 def divisors(n, limit=None):
-    """All divisors of n (optionally only up to `limit` of them, smallest first)."""
+    """All divisors of n, smallest first.
+
+    Args:
+        n (int): Positive integer.
+        limit (int | None): Return only the first `limit` divisors.
+
+    Returns:
+        list[int]: Divisors in ascending order.
+    """
     divs = [1]
     for p, e in factorize(n):
         divs = [d * p ** k for d in divs for k in range(e + 1)]
@@ -97,4 +135,12 @@ def divisors(n, limit=None):
 
 
 def fmt(n):
+    """Human-readable factorization.
+
+    Args:
+        n (int): Positive integer.
+
+    Returns:
+        str: e.g. "2^2 × 3 × 5", or "1" for n = 1.
+    """
     return " × ".join(f"{p}^{e}" if e > 1 else str(p) for p, e in factorize(n)) or "1"

@@ -7,6 +7,8 @@ from .structure import find_hubs, find_factor_hubs
 from .rewrite import polish, rebuild
 from .validator import is_valid
 
+# Fixed builder settings tried first (seed 0), before random variants.
+# Each dict is passed to Builder; "hubs" names an entry of HUB_SETTINGS or "factor".
 BASE_VARIANTS = [
     dict(policy="cheap", beam_width=8, kit="wide"),
     dict(policy="cheap", beam_width=8, kit="wide2"),
@@ -27,6 +29,7 @@ BASE_VARIANTS = [
 ]
 
 
+# find_hubs() settings per hub variant name.
 HUB_SETTINGS = {
     "auto": dict(kmax=256, tol=2000, min_cover=3),
     "auto2": dict(kmax=64, tol=500, min_cover=2, max_hubs=10),
@@ -34,7 +37,18 @@ HUB_SETTINGS = {
 
 
 def prune(puzzle, program, max_passes=3):
-    """Drop any instruction whose removal keeps the program valid (replay-checked)."""
+    """Drop every instruction whose removal keeps the program valid.
+
+    Each removal is checked by a full replay, so the result is always valid.
+
+    Args:
+        puzzle (Puzzle): The puzzle.
+        program (list[list]): A valid program.
+        max_passes (int): Maximum number of backward sweeps.
+
+    Returns:
+        list[list]: A valid program no longer than the input.
+    """
     prog = list(program)
     for _ in range(max_passes):
         changed = False
@@ -51,6 +65,14 @@ def prune(puzzle, program, max_passes=3):
 
 
 def random_variant(rng):
+    """Draw random builder settings for portfolio diversity.
+
+    Args:
+        rng (random.Random): Random source.
+
+    Returns:
+        dict: Keyword arguments for Builder (policy, beam width, weights, kit, hubs, ...).
+    """
     return dict(
         policy=rng.choice(["cheap", "cheap", "cheap", "random", "asc", "desc"]),
         beam_width=rng.choice([4, 6, 8, 12, 16]),
@@ -68,7 +90,23 @@ def random_variant(rng):
 
 
 def solve_puzzle(puzzle, time_limit=5.0, seed=0, max_variants=None, incumbent=None):
-    """Run a portfolio of builder variants; return (best_program, info dict)."""
+    """Run a portfolio of builder variants on one puzzle and keep the best program.
+
+    With seed 0 the fixed variants run first; any other seed starts with random
+    variants. Each result is pruned and polished; the best is finally rebuilt from
+    its own final pool.
+
+    Args:
+        puzzle (Puzzle): The puzzle.
+        time_limit (float): Time budget in seconds (at least one variant always runs).
+        seed (int): Variant seed (0 = fixed variants first).
+        max_variants (int | None): Stop after this many variants.
+        incumbent (list[list] | None): Current best program; kept if nothing beats it.
+
+    Returns:
+        tuple[list[list] | None, dict]: Best valid program (None if none was found) and
+        run info with keys tried, failures, seconds and wins.
+    """
     rng = random.Random(f"{puzzle.id}:{seed}")
     t0 = time.time()
     best = incumbent if incumbent is not None and is_valid(puzzle, incumbent) else None

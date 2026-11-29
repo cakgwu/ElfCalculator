@@ -8,10 +8,30 @@ from .validator import validate_program
 
 
 def dumps_program(program):
+    """Serialize a program compactly for the submission CSV.
+
+    Args:
+        program (list[list]): Instructions [op, i, j, d].
+
+    Returns:
+        str: JSON without spaces, e.g. '[["+",0,1,2]]'.
+    """
     return json.dumps(program, separators=(",", ":"))
 
 
 def load_submission(path):
+    """Read a submission CSV (columns id, program).
+
+    Args:
+        path (str): Path to the CSV.
+
+    Returns:
+        dict[str, list]: Program per puzzle id.
+
+    Raises:
+        ValueError: If the header is not exactly id,program or an id repeats.
+        json.JSONDecodeError: If a program cell is not valid JSON.
+    """
     out = {}
     with open(path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
@@ -26,6 +46,19 @@ def load_submission(path):
 
 
 def write_submission(path, puzzles, programs):
+    """Write a submission CSV in puzzle order.
+
+    Args:
+        path (str): Output path (folders are created).
+        puzzles (list[Puzzle]): Puzzles, defines row order.
+        programs (dict[str, list]): Program per puzzle id (must contain every puzzle).
+
+    Returns:
+        None
+
+    Raises:
+        KeyError: If a puzzle has no program.
+    """
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -35,7 +68,16 @@ def write_submission(path, puzzles, programs):
 
 
 def score_submission(puzzles, programs):
-    """Return (total, errors). errors = list of (id, message). Any error = Kaggle rejects."""
+    """Validate every program and compute the total score.
+
+    Args:
+        puzzles (list[Puzzle]): All puzzles of the set.
+        programs (dict[str, list]): Program per puzzle id.
+
+    Returns:
+        tuple[int, list[tuple[str, str]]]: Total instructions over valid programs, and a
+        list of (puzzle id, error) pairs. Any error means Kaggle would reject the file.
+    """
     total, errors = 0, []
     ids = {p.id for p in puzzles}
     for extra in sorted(set(programs) - ids):
@@ -54,9 +96,22 @@ def score_submission(puzzles, programs):
 
 
 class BestStore:
-    """Keeps the shortest *validated* program per puzzle id in a JSON file."""
+    """Shortest validated program per puzzle, persisted as JSON.
+
+    A program is only accepted if it is valid and strictly shorter than the stored one,
+    so the store can never get worse.
+
+    Attributes:
+        path (str): JSON file path.
+        programs (dict[str, list]): Program per puzzle id.
+    """
 
     def __init__(self, path):
+        """Open a store, loading the JSON file if it exists.
+
+        Args:
+            path (str): JSON file path (created on the first save).
+        """
         self.path = path
         self.programs = {}
         if os.path.exists(path):
@@ -64,7 +119,14 @@ class BestStore:
                 self.programs = json.load(f)
 
     def backup(self, tag):
-        """Copy the store file to results/backups/<name>_<timestamp>_<tag>.json."""
+        """Copy the store file to results/backups/ with a timestamp.
+
+        Args:
+            tag (str): Reason, used in the file name (e.g. "merge").
+
+        Returns:
+            str | None: Path of the backup, or None if the store file does not exist yet.
+        """
         import shutil
         import datetime
         if not os.path.exists(self.path):
@@ -78,7 +140,15 @@ class BestStore:
         return dest
 
     def offer(self, puzzle, program):
-        """Accept program if valid and shorter. Returns True if improved."""
+        """Offer a program; keep it only if it is valid and shorter.
+
+        Args:
+            puzzle (Puzzle): The puzzle the program is for.
+            program (list[list]): Candidate program.
+
+        Returns:
+            bool: True if the store was improved.
+        """
         cur = self.programs.get(puzzle.id)
         if cur is not None and len(cur) <= len(program):
             return False
@@ -88,12 +158,29 @@ class BestStore:
         return True
 
     def total(self, puzzles):
+        """Total instructions of the stored programs for the given puzzles.
+
+        Args:
+            puzzles (list[Puzzle]): Puzzles to count (puzzles without a program are skipped).
+
+        Returns:
+            int: Sum of program lengths.
+        """
         return sum(len(self.programs[p.id]) for p in puzzles if p.id in self.programs)
 
     def save(self):
-        """Write tmp file then swap it in. Windows can refuse the swap (WinError 5/32)
-        while Defender or the PyCharm indexer has the file open - so retry, then
-        fall back to a direct write."""
+        """Write the store to disk safely.
+
+        Writes a temporary file, then swaps it in. On Windows the swap is retried while
+        another process (Defender, PyCharm indexer) briefly locks the file, with a direct
+        write as the last resort.
+
+        Returns:
+            None
+
+        Raises:
+            PermissionError: If the store folder itself is not writable.
+        """
         folder = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(folder, exist_ok=True)
         data = json.dumps(self.programs, separators=(",", ":"))

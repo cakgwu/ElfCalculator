@@ -9,6 +9,16 @@ from .puzzle import Puzzle
 
 
 def make_puzzle(pid, family, rng):
+    """Create one synthetic puzzle that loosely mimics a practice family.
+
+    Args:
+        pid (str): Puzzle id.
+        family (str): "tiny", "independent", "shared", "multiplicative" or "mixed".
+        rng (random.Random): Random source.
+
+    Returns:
+        Puzzle: Synthetic puzzle (not a scored puzzle; for testing only).
+    """
     limit = 10 ** rng.choice([6, 9, 12, 15, 18])
     starts = sorted(rng.sample(range(2, 20), rng.randint(1, 3)))
     if family == "tiny":
@@ -38,6 +48,15 @@ def make_puzzle(pid, family, rng):
 
 
 def make_puzzles(n=50, seed=2026):
+    """Create a reproducible set of synthetic puzzles, cycling through the families.
+
+    Args:
+        n (int): Number of puzzles.
+        seed (int): Random seed.
+
+    Returns:
+        list[Puzzle]: Puzzles with ids synth_0001, synth_0002, ...
+    """
     rng = random.Random(seed)
     fams = ["independent", "shared", "multiplicative", "mixed", "tiny"]
     return [make_puzzle(f"synth_{i + 1:04d}", fams[i % len(fams)], rng) for i in range(n)]

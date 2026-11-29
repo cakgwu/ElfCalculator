@@ -15,11 +15,20 @@ earlier values (a op b), not just the one the builder used. Then:
 import math
 from .validator import apply_op, is_valid
 
+# The four calculator operations.
 OPS = ("+", "-", "*", "/")
 
 
 def _values(puzzle, program):
-    """Distinct non-start values in order of first appearance."""
+    """Distinct values a program computes, in order of first appearance.
+
+    Args:
+        puzzle (Puzzle): The puzzle (gives the starting values).
+        program (list[list]): A valid program.
+
+    Returns:
+        list[int]: New values (starting values excluded), first occurrence order.
+    """
     regs = [None] * puzzle.registers
     for k, v in enumerate(puzzle.starting_values):
         regs[k] = v
@@ -35,7 +44,17 @@ def _values(puzzle, program):
 
 
 def _derivs(t, avail_list, avail_set, limit):
-    """All (op, a, b) with a, b in avail_set and a op b == t."""
+    """All one-instruction derivations of t from a set of values.
+
+    Args:
+        t (int): Value to derive.
+        avail_list (list[int]): Available values (iteration order).
+        avail_set (set[int]): The same values as a set (fast lookup).
+        limit (int): Value limit.
+
+    Returns:
+        list[tuple[str, int, int]]: Every (op, a, b) with a op b == t.
+    """
     out = []
     for a in avail_list:
         b = t - a
@@ -55,10 +74,30 @@ def _derivs(t, avail_list, avail_set, limit):
 
 
 class _Graph:
-    """Values in program order, with every derivation from earlier values cached
-    and indexed by operand (so a removal only re-checks the values it touches)."""
+    """Value-level view of a program.
+
+    Holds the values in program order and caches every derivation of each value
+    from earlier values, indexed by operand, so removals only re-check the values
+    they touch.
+
+    Attributes:
+        p (Puzzle): The puzzle.
+        limit (int): Value limit.
+        starts (list[int]): Distinct starting values.
+        sset (set[int]): Starting values as a set.
+        order (list[int]): Program values in order.
+        targets (set[int]): Puzzle targets.
+        alld (dict[int, list]): Derivations (op, a, b) per value.
+        users (dict[int, set[int]]): Values that have a derivation using each value.
+    """
 
     def __init__(self, puzzle, order):
+        """Build the derivation index for a value order.
+
+        Args:
+            puzzle (Puzzle): The puzzle.
+            order (list[int]): Program values in order (from _values).
+        """
         self.p = puzzle
         self.limit = puzzle.value_limit
         self.starts = list(dict.fromkeys(puzzle.starting_values))
@@ -79,6 +118,15 @@ class _Graph:
             aset.add(v)
 
     def _ok(self, v, kept):
+        """Check whether a value can still be derived from the kept values.
+
+        Args:
+            v (int): Value.
+            kept (set[int]): Values still in the program.
+
+        Returns:
+            bool: True if some derivation uses only kept or starting values.
+        """
         s = self.sset
         for _, a, b in self.alld[v]:
             if (a in kept or a in s) and (b in kept or b in s):
@@ -86,6 +134,15 @@ class _Graph:
         return False
 
     def ok_without(self, kept, removed):
+        """Check whether every kept value stays derivable after removing some values.
+
+        Args:
+            kept (set[int]): Values currently in the program.
+            removed (list[int]): Values to remove.
+
+        Returns:
+            bool: True if the removal is safe.
+        """
         k2 = kept.difference(removed)
         touched = set()
         for r in removed:
@@ -93,8 +150,18 @@ class _Graph:
         return all(self._ok(v, k2) for v in touched if v in k2)
 
     def insert_before(self, x, u, kept):
-        """Insert new value x just before u; add its derivations and the new
-        derivations it enables for later values."""
+        """Insert a new value x just before u and index its derivations.
+
+        Also adds the new derivations that x enables for later values.
+
+        Args:
+            x (int): New value.
+            u (int): Existing value; x is placed right before it.
+            kept (set[int]): Values currently in the program (unused, for symmetry).
+
+        Returns:
+            list[tuple[int, tuple]]: Added (value, derivation) pairs, for remove_inserted.
+        """
         i = self.order.index(u)
         before = self.starts + self.order[:i]
         bset = set(before)
@@ -118,6 +185,15 @@ class _Graph:
         return added
 
     def remove_inserted(self, x, added):
+        """Undo insert_before.
+
+        Args:
+            x (int): The inserted value.
+            added (list[tuple[int, tuple]]): Pairs returned by insert_before.
+
+        Returns:
+            None
+        """
         self.order.remove(x)
         del self.alld[x]
         for v, d in added:
@@ -128,7 +204,17 @@ class _Graph:
 
 
 def _derivs_using(t, x, avail, limit):
-    """Derivations of t where x is one operand and the other is in avail."""
+    """Derivations of t in which x is one operand and the other is available.
+
+    Args:
+        t (int): Value to derive.
+        x (int): Operand that must be used.
+        avail (set[int]): Values allowed as the other operand.
+        limit (int): Value limit.
+
+    Returns:
+        list[tuple[str, int, int]]: Matching (op, a, b) triples.
+    """
     out = []
     if t > x and (t - x) in avail:
         out.append(("+", x, t - x) if x >= t - x else ("+", t - x, x))
@@ -146,8 +232,20 @@ def _derivs_using(t, x, avail, limit):
 
 
 def lower(puzzle, values):
-    """Values (topologically ordered, each derivable from earlier) -> register program.
-    Returns None if register pressure exceeds the machine."""
+    """Turn an ordered value list into a register program (register allocation).
+
+    Chooses for each value the derivation whose operands were produced most
+    recently (short live ranges), then assigns registers by liveness analysis.
+
+    Args:
+        puzzle (Puzzle): The puzzle (starting values, registers, value limit).
+        values (list[int]): Values in a valid order; each must be one instruction
+            from the starting values and earlier values.
+
+    Returns:
+        list[list] | None: The program, or None if a value is not derivable or more
+        values are live at once than there are registers.
+    """
     starts = list(puzzle.starting_values)
     R = puzzle.registers
     limit = puzzle.value_limit
@@ -198,7 +296,20 @@ def lower(puzzle, values):
 
 
 def polish(puzzle, program, merge=False, max_merge_pairs=400):
-    """Return a program no longer than `program` (replay-validated)."""
+    """Dependency-graph rewriting of a finished program.
+
+    Drops helper values that can be re-derived around, optionally replaces two
+    helpers by one new value, reassigns registers and replay-validates.
+
+    Args:
+        puzzle (Puzzle): The puzzle.
+        program (list[list]): A valid program.
+        merge (bool): Also try two-for-one merges (slow).
+        max_merge_pairs (int): Maximum helper pairs tried by the merge.
+
+    Returns:
+        list[list]: A valid program no longer than the input.
+    """
     if not program:
         return program
     order = _values(puzzle, program)
@@ -244,8 +355,17 @@ def polish(puzzle, program, merge=False, max_merge_pairs=400):
 
 
 def _merge(g, kept, u, w):
-    """Replace helpers u, w by one new value x (one instruction from values before
-    the earlier of u, w) if every kept value stays derivable."""
+    """Try to replace helpers u and w by one new value.
+
+    Args:
+        g (_Graph): Value graph of the program.
+        kept (set[int]): Values currently kept.
+        u (int): First helper.
+        w (int): Second helper.
+
+    Returns:
+        set[int] | None: The new kept set, or None if no single value works.
+    """
     if g.order.index(w) < g.order.index(u):
         u, w = w, u
     k2 = kept - {u, w}
@@ -290,11 +410,29 @@ def _merge(g, kept, u, w):
 # Rebuild-from-final-pool (large-neighbourhood step)
 # --------------------------------------------------------------------------
 def _r1_map(values, limit, cap=3):
-    """value -> up to `cap` derivations (op, a, b) from pairs of `values`."""
+    """One-step closure of a value set, with up to `cap` recipes per value.
+
+    Args:
+        values (list[int]): Pool values.
+        limit (int): Value limit.
+        cap (int): Recipes kept per value.
+
+    Returns:
+        dict[int, list[tuple[str, int, int]]]: Recipes (op, a, b) per reachable value.
+    """
     m = {}
     vals = list(values)
 
     def add(r, d):
+        """Record one recipe for a value (up to the cap).
+
+        Args:
+            r (int): Reachable value.
+            d (tuple[str, int, int]): Recipe (op, a, b).
+
+        Returns:
+            None
+        """
         lst = m.get(r)
         if lst is None:
             m[r] = [d]
@@ -317,6 +455,16 @@ def _r1_map(values, limit, cap=3):
 
 
 def _one(t, avail, r1):
+    """Find a valid one-step recipe for t from available values.
+
+    Args:
+        t (int): Value.
+        avail (set[int]): Available values.
+        r1 (dict): Map from _r1_map.
+
+    Returns:
+        tuple[str, int, int] | None: (op, a, b), or None.
+    """
     for op, a, b in r1.get(t, ()):
         if a in avail and b in avail:
             return (op, a, b)
@@ -324,7 +472,17 @@ def _one(t, avail, r1):
 
 
 def _two(t, avail, r1, limit):
-    """t = y op c with y one step from avail (y new), c in avail (or y op y)."""
+    """Find a two-step recipe for t: t = y op c with y new and one step away.
+
+    Args:
+        t (int): Value.
+        avail (set[int]): Available values.
+        r1 (dict): Map from _r1_map.
+        limit (int): Value limit.
+
+    Returns:
+        tuple[int, tuple[str, int, int]] | None: (y, recipe for t), or None.
+    """
     if t % 2 == 0:
         y = t // 2
         if y not in avail and _one(y, avail, r1):
@@ -340,8 +498,19 @@ def _two(t, avail, r1, limit):
 
 
 def rebuild(puzzle, program, rounds=3):
-    """For each target: drop it and the helpers only it needed, then rebuild it
-    at the end of the program from the final value pool in 1-2 instructions."""
+    """Rebuild each target from the final value pool where that is shorter.
+
+    For each target: drop it and the helpers only it needed, then rebuild it at the
+    end of the program in one or two instructions.
+
+    Args:
+        puzzle (Puzzle): The puzzle.
+        program (list[list]): A valid program.
+        rounds (int): Maximum number of full passes.
+
+    Returns:
+        list[list]: A valid program no longer than the input.
+    """
     best = program
     for _ in range(rounds):
         order = _values(puzzle, best)
@@ -395,6 +564,14 @@ def rebuild(puzzle, program, rounds=3):
 
 
 def tail_derivs(tail):
+    """Recipes of the values appended at the end by rebuild.
+
+    Args:
+        tail (list[tuple[int, str, int, int]]): Appended (value, op, a, b) entries.
+
+    Returns:
+        list[tuple[str, int, int]]: The (op, a, b) recipes.
+    """
     return [(op, a, b) for _, op, a, b in tail]
 
 
@@ -402,7 +579,15 @@ def tail_derivs(tail):
 # Window re-optimizer: replace internal helpers by fewer new ones
 # --------------------------------------------------------------------------
 def _one_from(t, S):
-    """Is t one instruction from the set S?"""
+    """Check whether t is one instruction from a value set.
+
+    Args:
+        t (int): Value.
+        S (set[int]): Available values.
+
+    Returns:
+        bool: True if a op b == t for some a, b in S.
+    """
     for a in S:
         b = t - a
         if 0 < b <= a and b in S:
@@ -418,7 +603,15 @@ def _one_from(t, S):
 
 
 def _closure(outputs, S):
-    """Can every value in `outputs` be produced (in some order) from S plus each other?"""
+    """Check whether all outputs can be produced, in some order, from S.
+
+    Args:
+        outputs (list[int]): Values that must be produced.
+        S (set[int]): Available values.
+
+    Returns:
+        bool: True if every output becomes one step away in turn.
+    """
     S = set(S)
     pending = list(outputs)
     progress = True
@@ -433,7 +626,17 @@ def _closure(outputs, S):
 
 
 def _helper_candidates(outputs, S, limit, cap):
-    """Values y one step from S that make some output one step away."""
+    """Helpers one step from S that make some output one step away.
+
+    Args:
+        outputs (list[int]): Values still needed.
+        S (set[int]): Available values.
+        limit (int): Value limit.
+        cap (int): Maximum number of candidates.
+
+    Returns:
+        list[int]: Candidate helper values.
+    """
     cand = []
     seen = set()
     Sl = list(S)
@@ -455,11 +658,22 @@ def _helper_candidates(outputs, S, limit, cap):
 
 
 def reopt(puzzle, program, window=6, cap=300, time_limit=None):
-    """Slide a window over the program's values. Inside it, the values that must
-    survive are targets and values used after the window; the rest are internal
-    helpers. Try to rebuild the survivors with fewer helpers (0, then 1) placed
-    at the window start. Every accepted change keeps the whole program derivable;
-    the final program is lowered and replay-validated."""
+    """Window re-optimizer: rebuild short stretches with fewer helpers.
+
+    Slides a window over the program's values. Values that must survive (targets
+    and values later values depend on) are kept; the other helpers are rebuilt with
+    fewer new ones (none, or one) if everything stays derivable.
+
+    Args:
+        puzzle (Puzzle): The puzzle.
+        program (list[list]): A valid program.
+        window (int): Number of values per window.
+        cap (int): Maximum helper candidates tried per window.
+        time_limit (float | None): Time budget in seconds.
+
+    Returns:
+        list[list]: A valid program no longer than the input.
+    """
     import time as _t
     t0 = _t.time()
     order = _values(puzzle, program)
@@ -521,6 +735,15 @@ def reopt(puzzle, program, window=6, cap=300, time_limit=None):
 
 
 def _ops_of(v, g):
+    """All operands that appear in any derivation of v.
+
+    Args:
+        v (int): Value.
+        g (_Graph): Value graph.
+
+    Returns:
+        set[int]: Operand values.
+    """
     out = set()
     for _, a, b in g.alld.get(v, []):
         out.add(a)
@@ -529,6 +752,15 @@ def _ops_of(v, g):
 
 
 def _order_outputs(outputs, S):
+    """Order outputs so that each is one step from S plus the earlier ones.
+
+    Args:
+        outputs (list[int]): Values to order.
+        S (set[int]): Available values.
+
+    Returns:
+        list[int]: Ordered outputs (unorderable ones appended at the end).
+    """
     S = set(S)
     res = []
     pending = list(outputs)
@@ -545,6 +777,15 @@ def _order_outputs(outputs, S):
 
 
 def _valid_order(values, starts):
+    """Check that every value is one step from the starts and earlier values.
+
+    Args:
+        values (list[int]): Values in program order.
+        starts (list[int]): Starting values.
+
+    Returns:
+        bool: True if the order is constructible.
+    """
     S = set(starts)
     for v in values:
         if v not in S and not _one_from(v, S):
