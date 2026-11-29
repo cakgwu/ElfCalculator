@@ -16,6 +16,8 @@ from bisect import bisect_left
 from .machine import Machine
 
 
+# Named digit kits for Builder(kit=...). Small values built first so that
+# remainders and digits are one step away. 'wide' is the default.
 KITS = {
     # named digit kits: chosen so one-step sums/products densely cover small values
     "dec": list(range(1, 11)) + [20, 30, 40, 50, 60, 70, 80, 90, 100],
@@ -29,16 +31,55 @@ KITS = {
 
 
 class BuildError(Exception):
+    """Raised when the builder cannot construct a value within its limits."""
     pass
 
 
 class Builder:
+    """Builds a program for one puzzle with one set of search settings.
+
+    Works greedily over targets on a shared value pool: quick hits, two- and
+    three-step closers, a backward beam search, factor moves and tree splits.
+    The portfolio in optimize.py runs many Builders with different settings.
+    """
     def __init__(self, puzzle, beam_width=8, weight=1.5, max_depth=200, policy="cheap",
                  gcd_seed=False, rng=None, scan_limit=48, kit=0, div_scan=64, residual=True, res_weight=0.6, closer3=True,
                  split=True, split_min=10 ** 6, split_tries=12, split_margin=0,
                  keep_targets=False, hubs=None, wide_res=False, wide_min=10 ** 10,
                  wide_keep=6, cong=0, factor_move=True, factor_min=1000,
                  joint=False, joint_owners=8, joint_min_gain=1):
+        """Configure the builder.
+
+        Args:
+            puzzle (Puzzle): The puzzle to solve.
+            beam_width (int): Beam width of the backward plan search.
+            weight (float): Heuristic weight for quotient moves.
+            max_depth (int): Maximum plan depth.
+            policy (str): Target order: "cheap", "asc", "desc" or "random".
+            gcd_seed (bool): Build the gcd of all targets first.
+            rng (random.Random | None): Random source (default: seeded with 0).
+            scan_limit (int): Maximum targets estimated per step.
+            kit (int | str): Digit kit: 1..k for an int, or a named kit from KITS.
+            div_scan (int): Upper bound for small-divisor moves.
+            residual (bool): Enable near-product residual moves.
+            res_weight (float): Heuristic weight for residual moves.
+            closer3 (bool): Enable the exhaustive three-step closer.
+            split (bool): Enable the tree split for large targets.
+            split_min (int): Smallest value for the tree split.
+            split_tries (int): Number of split bases tried.
+            split_margin (int): Required gain of a split over the chain plan.
+            keep_targets (bool): Evict built targets last.
+            hubs (list[int] | None): Values to build before the targets.
+            wide_res (bool): Enable u*w +- r near-products of two one-step values.
+            wide_min (int): Smallest value for wide residual moves.
+            wide_keep (int): Wide candidates kept per node.
+            cong (int): Congruence search width for quotient moves (0 = off).
+            factor_move (bool): Enable the exact factor move t = H * (t / H).
+            factor_min (int): Smallest register value used as a factor.
+            joint (bool): Enable joint helper selection across targets.
+            joint_owners (int): Targets whose plans supply joint candidates.
+            joint_min_gain (int): Minimum estimated gain to build a joint helper.
+        """
         self.p = puzzle
         self.m = Machine(puzzle)
         self.m.keep_targets = keep_targets
@@ -73,6 +114,14 @@ class Builder:
 
     # ---------------------------------------------------------------- plan
     def term_cost(self, x):
+        """Cost to finish a value directly: 0, 1, 2 or (if enabled) 3 instructions.
+
+        Args:
+            x (int): Value.
+
+        Returns:
+            int | None: Instructions needed, or None if more than the closers can reach.
+        """
         m = self.m
         if m.has(x):
             return 0
@@ -83,7 +132,14 @@ class Builder:
         return None
 
     def three_step(self, t):
-        """t = u op w with u, w each in the pool or one step away (<= 3 instr)."""
+        """Find t = u op w with u and w each in the pool or one step away.
+
+        Args:
+            t (int): Wanted value.
+
+        Returns:
+            tuple[str, int, int] | None: (op, u, w), or None.
+        """
         vals, cost = self.cheap_index()
         limit = self.m.limit
         for u in vals:
@@ -104,8 +160,12 @@ class Builder:
         return None
 
     def cheap_index(self):
-        """Sorted list of values in the pool (cost 0) or one step away (cost 1).
-        Cached until the program changes."""
+        """Sorted list of cheap values and their cost (cached until the program changes).
+
+        Returns:
+            tuple[list[int], dict[int, int]]: Sorted values, and cost per value
+            (0 = in the pool, 1 = one step away).
+        """
         m = self.m
         key = len(m.program)
         if self._cidx is not None and self._cidx[0] == key:
@@ -122,12 +182,21 @@ class Builder:
         return vals, cost
 
     def plan(self, v, width=None):
-        """Backward beam search. Returns (cost, base, steps) - steps applied in reverse.
+        """Backward beam search for a value.
 
-        Node x is reduced by
-          quotient moves  x = q*B +/- r   (child q; r must be cheap)
-          residual moves  x = p +/- r     (child r) with p = A (cheap) or p = X*y
-                          (X in pool, y cheap) - the near-product move.
+        Reduces v step by step with quotient moves (v = q*B +- r, child q) and residual
+        moves (v = p +- r, child r) until the remaining value can be finished directly.
+
+        Args:
+            v (int): Value to plan.
+            width (int | None): Beam width (default: the builder's beam_width).
+
+        Returns:
+            tuple[int, int, tuple]: (estimated cost, base value, steps). The base is built
+            first; the steps are then applied in reverse order.
+
+        Raises:
+            BuildError: If no plan is found.
         """
         m = self.m
         width = width or self.W
@@ -141,11 +210,27 @@ class Builder:
         ncv = len(cvals)
 
         def h(q):
+            """Heuristic remaining cost of a value inside the beam.
+
+            Args:
+                q (int): Value still to build.
+
+            Returns:
+                float: Estimated instructions (0 if q is in the pool).
+            """
             if q in m.pool:
                 return 0.0
             return min(wgt * math.log(q) / lnb, rw * math.log10(q))
 
         def near(t):
+            """Cheap values closest to t (the neighbours on each side).
+
+            Args:
+                t (int): Value to look up.
+
+            Yields:
+                int: Up to two cheap values bracketing t.
+            """
             i = bisect_left(cvals, t)
             if i < ncv:
                 yield cvals[i]
@@ -266,14 +351,45 @@ class Builder:
 
     # --------------------------------------------------------------- build
     def _protect(self, values):
+        """Protect values from eviction.
+
+        Args:
+            values (list[int]): Values to protect.
+
+        Returns:
+            list[int]: The values that were newly protected (to undo later).
+        """
         added = [x for x in values if x not in self.m.protected]
         self.m.protected.update(added)
         return added
 
     def _unprotect(self, added):
+        """Undo a _protect call.
+
+        Args:
+            added (list[int]): Values returned by _protect.
+
+        Returns:
+            None
+        """
         self.m.protected.difference_update(added)
 
     def build(self, v, depth=0):
+        """Build a value into the machine using the cheapest method found.
+
+        Tries, in order: already present, one step, two steps, three steps, the exact
+        factor move, the tree split, and the beam plan.
+
+        Args:
+            v (int): Value to build.
+            depth (int): Recursion depth (guards against runaway recursion).
+
+        Returns:
+            None
+
+        Raises:
+            BuildError: If the recursion gets too deep or no plan exists.
+        """
         m = self.m
         if m.has(v):
             return
@@ -341,7 +457,15 @@ class Builder:
         self.replay(base, steps, depth)
 
     def best_factor(self, v, chain_cost):
-        """Exact factor move: v = H * q with H a register value (>= factor_min)."""
+        """Best exact factor move v = H * (v / H) with H a register value.
+
+        Args:
+            v (int): Value to build.
+            chain_cost (int): Cost of the beam plan, which the move must beat.
+
+        Returns:
+            tuple[int, int] | None: (H, q) with v == H * q, or None.
+        """
         m = self.m
         best = None
         for H in m.pool:
@@ -356,8 +480,15 @@ class Builder:
         return None if best is None else best[1:]
 
     def best_split(self, v, chain_cost):
-        """Tree move v = q*B +/- r (B in pool): q and r are built independently.
-        Returns (B, q, r, sign) if the estimate beats the chain plan."""
+        """Best tree split v = q*B +- r with B a mid-sized register value.
+
+        Args:
+            v (int): Value to build.
+            chain_cost (int): Cost of the beam plan, which the split must beat.
+
+        Returns:
+            tuple[int, int, int, str] | None: (B, q, r, sign), or None.
+        """
         m = self.m
         lv = math.log(v)
         cands = [B for B in m.pool if B >= 2 and 0.25 * lv <= math.log(B) <= 0.75 * lv]
@@ -380,6 +511,17 @@ class Builder:
         return None if best is None else best[1:]
 
     def est(self, x):
+        """Estimated cost of building a value from the current pool.
+
+        Args:
+            x (int): Value.
+
+        Returns:
+            int: Estimated instructions.
+
+        Raises:
+            BuildError: If no plan exists.
+        """
         if self.m.has(x):
             return 0
         t = self.term_cost(x)
@@ -388,6 +530,16 @@ class Builder:
         return self.plan(x, width=max(2, self.W // 2))[0]
 
     def build_split(self, v, sp, depth):
+        """Execute a tree split: build q and r, then emit q*B and +- r.
+
+        Args:
+            v (int): Value being built.
+            sp (tuple[int, int, int, str]): Split from best_split (B, q, r, sign).
+            depth (int): Recursion depth.
+
+        Returns:
+            None
+        """
         m = self.m
         B, q, r, sign = sp
         added = self._protect([B])
@@ -415,6 +567,16 @@ class Builder:
             self._unprotect(added)
 
     def replay(self, base, steps, depth=0):
+        """Execute a beam plan forward: build the base, then apply each step.
+
+        Args:
+            base (int): Value the plan starts from.
+            steps (tuple): Plan steps (kind, B, rr, sign), applied in reverse order.
+            depth (int): Recursion depth.
+
+        Returns:
+            int: The value produced by the last step.
+        """
         m = self.m
         keep = [base] + [s[1] for s in steps if s[0] in ("mul", "res", "res2", "rsum")] \
             + [s[2] for s in steps if s[2]]
@@ -473,6 +635,11 @@ class Builder:
 
     # --------------------------------------------------------------- solve
     def _choose(self):
+        """Pick the next target according to the policy.
+
+        Returns:
+            int: The chosen remaining target.
+        """
         m = self.m
         rem = sorted(m.remaining)
         if self.policy == "asc":
@@ -498,8 +665,14 @@ class Builder:
         return best if best is not None else rem[0]
 
     def build_kit(self, k):
-        """Seed small values 1..k so that remainders/digits become one-step values.
-        Pays ~k instructions up front; worth it when many large targets remain."""
+        """Build the digit kit and keep it resident.
+
+        Args:
+            k (int | str): 1..k for an int, or a named kit from KITS.
+
+        Returns:
+            None
+        """
         m = self.m
         vals = KITS[k] if isinstance(k, str) else list(range(1, k + 1))
         vals = [x for x in vals if x <= m.limit]
@@ -510,11 +683,27 @@ class Builder:
 
     # ------------------------------------------------------------ joint search
     def _ok_new(self, y):
+        """Check whether a value is a new one-step helper.
+
+        Args:
+            y (int): Candidate helper.
+
+        Returns:
+            bool: True if y is in range, not in the pool, and one step away.
+        """
         m = self.m
         return 0 < y <= m.limit and y not in m.pool and m.one_step(y) is not None
 
     def _two_step_all(self, t, cap=8):
-        """All helpers y (one step from the pool, not yet in it) that make t one step away."""
+        """All helpers that would make t one step away.
+
+        Args:
+            t (int): Target.
+            cap (int): Maximum number of helpers returned.
+
+        Returns:
+            set[int]: Helpers y (one step from the pool, not in it).
+        """
         m = self.m
         out = set()
         if t % 2 == 0 and self._ok_new(t // 2):
@@ -532,7 +721,15 @@ class Builder:
         return out
 
     def _one_with(self, t, h):
-        """Is t one step away once h is added to the pool?"""
+        """Check whether t would be one step away if h were added to the pool.
+
+        Args:
+            t (int): Target.
+            h (int): Hypothetical new value.
+
+        Returns:
+            bool: True if t is then one instruction away.
+        """
         m = self.m
         w = m.pool
         if m.one_step(t) is not None:
@@ -543,7 +740,15 @@ class Builder:
                 or (t * h) in w or (h % t == 0 and h // t in w) or (t + h) in w)
 
     def _two_with(self, t, h):
-        """Is t at most two steps away once h is in the pool?"""
+        """Check whether t would be at most two steps away with h added.
+
+        Args:
+            t (int): Target.
+            h (int): Hypothetical new value.
+
+        Returns:
+            int | None: 1 or 2 instructions, or None if further.
+        """
         m = self.m
         if self._one_with(t, h):
             return 1
@@ -556,7 +761,14 @@ class Builder:
         return None
 
     def _plan_helpers(self, plan):
-        """First one or two values a plan would create (candidate shared helpers)."""
+        """First values a plan would create (candidate shared helpers).
+
+        Args:
+            plan (tuple[int, int, tuple]): Result of plan().
+
+        Returns:
+            list[int]: Candidate helper values.
+        """
         m = self.m
         _, base, steps = plan
         out = []
@@ -579,8 +791,15 @@ class Builder:
         return out
 
     def _joint_step(self):
-        """Pick the next value to build by its benefit to *all* remaining targets.
-        Returns True if a shared helper was built, False to fall back to normal choice."""
+        """Build the helper that helps the most remaining targets, if one pays.
+
+        Level 1: a helper that makes several targets one step away. Level 2: a helper
+        from the cheapest plans, scored by how many other targets it brings within two
+        steps.
+
+        Returns:
+            bool: True if a helper was built; False to fall back to normal target choice.
+        """
         m = self.m
         rem = sorted(m.remaining)
         if len(rem) > self.scan_limit:
@@ -627,6 +846,14 @@ class Builder:
         return False
 
     def solve(self):
+        """Build the full program for the puzzle.
+
+        Returns:
+            list[list]: Instructions [op, i, j, d] covering every target.
+
+        Raises:
+            BuildError: If a target cannot be built or the program exceeds 4,096 instructions.
+        """
         m = self.m
         if self.gcd_seed and m.remaining:
             g = reduce(gcd, m.remaining)

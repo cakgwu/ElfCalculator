@@ -1,3 +1,7 @@
+"""Unit tests for ElfCalculator.
+
+Run from the project folder:  python -m unittest discover -s tests -v
+"""
 import os
 import random
 import sys
@@ -15,11 +19,24 @@ from elfcalc.validator import validate_program  # noqa: E402
 
 
 def P(starts, targets, limit=10 ** 18, regs=48):
+    """Make a small test puzzle.
+
+    Args:
+        starts (list[int]): Starting values.
+        targets (list[int]): Targets.
+        limit (int): Value limit.
+        regs (int): Number of registers.
+
+    Returns:
+        Puzzle: Puzzle with id "t".
+    """
     return Puzzle("t", starts, targets, limit, regs)
 
 
 class TestValidator(unittest.TestCase):
+    """Official-rule replay checks."""
     def test_basic_ops(self):
+        """All four operations work, and a program missing a target is rejected."""
         p = P([3], [6, 9, 2, 1])
         prog = [["+", 0, 0, 1], ["*", 0, 0, 2], ["-", 1, 0, 3], ["/", 3, 3, 4]]
         # 6, 9, 3, then 3/3 = 1 ... 2 missing
@@ -28,6 +45,7 @@ class TestValidator(unittest.TestCase):
         self.assertTrue(validate_program(p, prog).ok)
 
     def test_rules(self):
+        """Each rule violation is rejected; a destination equal to a source is allowed."""
         p = P([3, 5], [8])
         self.assertFalse(validate_program(p, [["-", 0, 1, 2]]).ok)      # non-positive
         self.assertFalse(validate_program(p, [["/", 1, 0, 2]]).ok)      # inexact
@@ -39,12 +57,15 @@ class TestValidator(unittest.TestCase):
         self.assertFalse(validate_program(P([3, 5], [8], limit=7), [["+", 0, 1, 2]]).ok)
 
     def test_target_covered_once_is_enough(self):
+        """A target only has to appear once, even if overwritten later."""
         p = P([2], [4])
         self.assertTrue(validate_program(p, [["+", 0, 0, 0], ["+", 0, 0, 0]]).ok)
 
 
 class TestSolver(unittest.TestCase):
+    """Builder and portfolio checks."""
     def test_synthetic_all_valid(self):
+        """Every synthetic puzzle gets a valid program at or above the lower bound."""
         for p in make_puzzles(15, seed=7):
             prog, _ = solve_puzzle(p, time_limit=0.3, max_variants=3)
             self.assertIsNotNone(prog, p.id)
@@ -53,6 +74,7 @@ class TestSolver(unittest.TestCase):
             self.assertGreaterEqual(len(prog), p.trivial_lower_bound)
 
     def test_small_limits_and_tiny(self):
+        """Small value limits and tiny puzzles still produce valid programs."""
         rng = random.Random(3)
         for _ in range(30):
             limit = rng.choice([50, 500, 10 ** 4])
@@ -63,6 +85,7 @@ class TestSolver(unittest.TestCase):
             self.assertTrue(validate_program(p, prog).ok, (starts, targets, limit))
 
     def test_prune_keeps_validity(self):
+        """Pruning removes dead instructions and keeps the program valid."""
         p = P([3], [10, 100])
         bloated = [["+", 0, 0, 1], ["+", 1, 0, 2], ["+", 0, 0, 3], ["/", 0, 0, 4],
                    ["+", 2, 4, 5], ["*", 5, 5, 6]]
@@ -73,7 +96,9 @@ class TestSolver(unittest.TestCase):
 
 
 class TestV13(unittest.TestCase):
+    """V1.3 features: named digit kits, hubs and size-weighted budgets."""
     def test_named_kits_and_hubs_valid(self):
+        """Every named kit, with a hub, gives a valid program; the planted hub is found."""
         from elfcalc.solver import Builder, KITS
         from elfcalc.structure import find_hubs
         H = 123457
@@ -84,6 +109,7 @@ class TestV13(unittest.TestCase):
             self.assertTrue(validate_program(p, prog).ok, kit)
 
     def test_budgets_scale(self):
+        """Bigger programs get more time; --flat gives equal time."""
         import main
         ps = make_puzzles(4, seed=2)
         with tempfile.TemporaryDirectory() as d:
@@ -97,7 +123,9 @@ class TestV13(unittest.TestCase):
 
 
 class TestV14Rewrite(unittest.TestCase):
+    """V1.4 dependency-graph rewriting."""
     def test_rederive_beats_dead_code_prune(self):
+        """Re-derivation removes a helper that dead-code pruning cannot."""
         from elfcalc.rewrite import polish
         p = P([2, 3], [6, 12])
         prog = [["+", 0, 0, 2], ["+", 2, 0, 3], ["*", 2, 1, 4]]   # 4, 6=4+2, 12=4*3
@@ -108,6 +136,7 @@ class TestV14Rewrite(unittest.TestCase):
         self.assertEqual(len(out), 2)
 
     def test_polish_and_rebuild_never_worse(self):
+        """Polish (with merge) and rebuild never lengthen or break a program."""
         from elfcalc.rewrite import polish, rebuild
         from elfcalc.solver import Builder
         for p in make_puzzles(12, seed=11):
@@ -117,6 +146,7 @@ class TestV14Rewrite(unittest.TestCase):
             self.assertLessEqual(len(out), len(prog))
 
     def test_lower_respects_register_limit(self):
+        """Register lowering produces a valid program on a small register file."""
         from elfcalc.rewrite import lower
         vals = [4, 8, 16]
         prog = lower(P([2], [16], regs=4), vals)
@@ -124,7 +154,9 @@ class TestV14Rewrite(unittest.TestCase):
 
 
 class TestV15Factor(unittest.TestCase):
+    """V1.5 factorization and shared-factor hubs."""
     def test_factorize(self):
+        """Factorizations multiply back to n and contain only primes."""
         from math import prod
         from elfcalc.factor import factorize, is_prime
         for n in [1, 2, 555, 120780, 2 ** 61 - 1, 1000000007 * 998244353, 10 ** 18, 999999999999999989]:
@@ -133,6 +165,7 @@ class TestV15Factor(unittest.TestCase):
             self.assertTrue(all(is_prime(p) for p, _ in f))
 
     def test_factor_hubs_and_move(self):
+        """Multiplication-table puzzles: all shared factors are found and the program is valid."""
         from elfcalc.solver import Builder
         from elfcalc.structure import find_factor_hubs
         a, b, c = 1000003, 777781, 999331
@@ -144,13 +177,16 @@ class TestV15Factor(unittest.TestCase):
 
 
 class TestV16Joint(unittest.TestCase):
+    """V1.6 joint helper selection."""
     def test_joint_valid(self):
+        """Joint mode always produces valid programs."""
         from elfcalc.solver import Builder
         for p in make_puzzles(10, seed=21):
             prog = Builder(p, kit="wide", joint=True).solve()
             self.assertTrue(validate_program(p, prog).ok, p.id)
 
     def test_shared_two_step_helper(self):
+        """Targets that share one helper are solved validly in joint mode."""
         from elfcalc.solver import Builder
         # 1000 is one step from {10} (10*10*... no): give 100 as a start so 1000 = 100*10
         p = P([10, 100], [1003, 1007, 1011])   # all three are 1000 + (3|7|11)
@@ -159,7 +195,9 @@ class TestV16Joint(unittest.TestCase):
 
 
 class TestV17(unittest.TestCase):
+    """V1.7 window re-optimizer and backups."""
     def test_reopt_never_worse_and_valid(self):
+        """The window re-optimizer never lengthens or breaks a program."""
         from elfcalc.rewrite import reopt
         from elfcalc.solver import Builder
         for p in make_puzzles(8, seed=31):
@@ -169,6 +207,7 @@ class TestV17(unittest.TestCase):
             self.assertLessEqual(len(out), len(prog))
 
     def test_backup_file_created(self):
+        """A backup file is created and holds the same programs."""
         with tempfile.TemporaryDirectory() as d:
             ps = make_puzzles(2, seed=5)
             store = BestStore(os.path.join(d, "best.json"))
@@ -181,7 +220,9 @@ class TestV17(unittest.TestCase):
 
 
 class TestIO(unittest.TestCase):
+    """Puzzle CSV, submission CSV and store round trips."""
     def test_roundtrip(self):
+        """Puzzles, submissions and the store survive a write/read round trip unchanged."""
         ps = make_puzzles(4, seed=1)
         progs = {p.id: solve_puzzle(p, time_limit=0.1, max_variants=1)[0] for p in ps}
         with tempfile.TemporaryDirectory() as d:

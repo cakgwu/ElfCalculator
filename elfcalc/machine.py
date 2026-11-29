@@ -7,7 +7,31 @@ from .validator import apply_op
 
 
 class Machine:
+    """Register machine used while building a program.
+
+    Tracks register contents, the pool of available values, an incremental one-step
+    closure (R1) and register allocation. Every emitted instruction is legal by
+    construction.
+
+    Attributes:
+        R (int): Number of registers.
+        limit (int): Value limit of the puzzle.
+        regs (list[int | None]): Value per register (None = undefined).
+        where (dict[int, set[int]]): Registers that currently hold each value.
+        stamp (list[int]): Last-use clock per register (for LRU eviction).
+        clock (int): Logical time, advanced on every register use.
+        program (list[list]): Instructions emitted so far.
+        protected (set[int]): Values that must not be evicted.
+        r1 (dict[int, tuple[str, int, int]]): Superset of values one instruction away,
+            with a recipe each. Validated lazily against the live pool.
+        remaining (set[int]): Targets not produced yet.
+    """
     def __init__(self, puzzle):
+        """Load the starting values and build the initial one-step closure.
+
+        Args:
+            puzzle (Puzzle): The puzzle to build for.
+        """
         self.R = puzzle.registers
         self.limit = puzzle.value_limit
         self.regs = [None] * self.R
@@ -31,12 +55,34 @@ class Machine:
     # ---------------------------------------------------------------- pool
     @property
     def pool(self):
+        """Values currently held in some register.
+
+        Returns:
+            dict[int, set[int]]: Value -> registers holding it (usable as a set of values).
+        """
         return self.where
 
     def has(self, v):
+        """Check whether a value is in a register.
+
+        Args:
+            v (int): Value.
+
+        Returns:
+            bool: True if some register holds v.
+        """
         return v in self.where
 
     def _place(self, d, v):
+        """Write a value into a register and update the bookkeeping.
+
+        Args:
+            d (int): Destination register.
+            v (int): Value to store.
+
+        Returns:
+            None
+        """
         old = self.regs[d]
         if old is not None:
             s = self.where[old]
@@ -49,6 +95,15 @@ class Machine:
         self.stamp[d] = self.clock
 
     def _add_pair(self, a, b):
+        """Add the results of a op b (all four ops) to the one-step closure.
+
+        Args:
+            a (int): First operand (in the pool).
+            b (int): Second operand (in the pool).
+
+        Returns:
+            None
+        """
         limit, r1 = self.limit, self.r1
         s = a + b
         if s <= limit and s not in r1:
@@ -66,7 +121,15 @@ class Machine:
                 r1[s] = ("/", a, b)
 
     def one_step(self, t):
-        """(op, a, b) with a op b == t and a, b in pool, else None."""
+        """Find one instruction that produces t from values in registers.
+
+        Args:
+            t (int): Wanted value.
+
+        Returns:
+            tuple[str, int, int] | None: (op, a, b) with a op b == t and a, b in the pool,
+            or None if t is not one step away.
+        """
         e = self.r1.get(t)
         if e is None:
             return None
@@ -96,7 +159,14 @@ class Machine:
         return e
 
     def cheap(self, v):
-        """0 if in pool, 1 if one step away, else None."""
+        """Cost class of a value: in a register, one step away, or neither.
+
+        Args:
+            v (int): Value.
+
+        Returns:
+            int | None: 0 if in the pool, 1 if one step away, otherwise None.
+        """
         if v in self.where:
             return 0
         if self.one_step(v) is not None:
@@ -104,7 +174,17 @@ class Machine:
         return None
 
     def two_step(self, t):
-        """Find y with y in R1 and t = y op c (c in pool, or y op y). Returns (y, op, a, b) or None."""
+        """Find a two-instruction construction of t.
+
+        Looks for t = y op c with y one step away and c in the pool, plus y + y and y * y.
+
+        Args:
+            t (int): Wanted value.
+
+        Returns:
+            tuple[int, str, int, int] | None: (y, op, a, b), where y is built first and
+            then a op b == t; or None.
+        """
         limit = self.limit
         w = self.where
         one = self.one_step
@@ -140,6 +220,17 @@ class Machine:
 
     # ---------------------------------------------------------- allocation
     def _alloc(self, keep):
+        """Choose a destination register.
+
+        Prefers an empty register, then a duplicate copy, then an unprotected value,
+        then the least recently used one.
+
+        Args:
+            keep (tuple[int, ...]): Values the current instruction reads (not evicted).
+
+        Returns:
+            int: Register index.
+        """
         best, best_key = None, None
         for d in range(self.R):
             v = self.regs[d]
@@ -155,7 +246,19 @@ class Machine:
         return best
 
     def emit(self, op, a, b):
-        """Emit a op b into a register. a, b must be in the pool. Returns result."""
+        """Emit one instruction a op b into a newly allocated register.
+
+        Args:
+            op (str): "+", "-", "*" or "/".
+            a (int): Left operand value (must be in the pool).
+            b (int): Right operand value (must be in the pool).
+
+        Returns:
+            int: The result value.
+
+        Raises:
+            ValueError: If the operation is illegal or exceeds the value limit.
+        """
         res = apply_op(op, a, b)
         if res is None or res <= 0 or res > self.limit:
             raise ValueError(f"illegal emit {a}{op}{b}")
@@ -175,6 +278,14 @@ class Machine:
         return res
 
     def emit_one_step(self, t):
+        """Emit t in one instruction if it is one step away.
+
+        Args:
+            t (int): Wanted value.
+
+        Returns:
+            bool: True if an instruction was emitted.
+        """
         e = self.one_step(t)
         if e is None:
             return False
@@ -183,5 +294,13 @@ class Machine:
 
 
 def _isqrt(n):
+    """Integer square root.
+
+    Args:
+        n (int): Non-negative integer.
+
+    Returns:
+        int: floor(sqrt(n)).
+    """
     import math
     return math.isqrt(n)

@@ -1,4 +1,4 @@
-# ElfCalculator V1.7.1
+# ElfCalculator V1.7.2
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. No third-party packages.
@@ -134,3 +134,4 @@ Rules note (Kaggle Rules C5d, B7, C14): code shared publicly with all participan
 - **V1.6** – Joint helper selection across targets as a portfolio variant (−0.4% single-variant). Measured finding: a helper built for one target brings another target within two steps only about 1% of the time (3 of 251 decisions), so shared shortcuts are rare in this data. A full re-planning lookahead was tested and rejected: worse on 5 of 6 puzzles, because it steers by rough cost estimates.
 - **V1.7** – Automatic store backups before `merge`, `polish`, `solve`, `reopt`; new `restore` command. New `reopt` window re-optimizer for already-strong programs: on 30 of my scored programs (197k store) −0.47%, about 3.6 s per puzzle; on public-merged programs still to be measured.
 - **V1.7.1** – `merge` skips missing or unreadable files with a warning instead of stopping, so improvements from the other files are still saved.
+- **V1.7.2** – Documentation only: every module, class, method and function has a full docstring (purpose, arguments, return values, exceptions), constants are commented, and every test has a docstring. No behavior change.

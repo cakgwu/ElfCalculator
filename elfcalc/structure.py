@@ -10,6 +10,17 @@ from math import gcd
 
 
 def _cover(H, targets, kmax, tol):
+    """Targets that are near-multiples of a hub value.
+
+    Args:
+        H (int): Hub value.
+        targets (list[int]): Candidate targets.
+        kmax (int): Largest allowed multiplier k.
+        tol (int): Largest allowed offset |t - k*H|.
+
+    Returns:
+        list[int]: Targets t with t = k*H + e, 1 <= k <= kmax and |e| <= tol.
+    """
     out = []
     for t in targets:
         k = (t + H // 2) // H
@@ -21,7 +32,22 @@ def _cover(H, targets, kmax, tol):
 
 
 def find_hubs(puzzle, kmax=256, tol=2000, min_cover=3, max_hubs=6, min_hub=10 ** 4):
-    """Return a list of hub values, best first."""
+    """Find hidden hub values that several targets are near-multiples of.
+
+    Candidates come from pairwise gcds and approximate common divisors (continued
+    fractions of target ratios). Hubs are chosen greedily by coverage.
+
+    Args:
+        puzzle (Puzzle): The puzzle.
+        kmax (int): Largest multiplier k in t = k*H + e.
+        tol (int): Largest offset |e|.
+        min_cover (int): Minimum number of covered targets per hub.
+        max_hubs (int): Maximum number of hubs returned.
+        min_hub (int): Smallest hub value considered.
+
+    Returns:
+        list[int]: Hub values, best first.
+    """
     starts = set(puzzle.starting_values)
     T = sorted(t for t in set(puzzle.targets) - starts if t >= min_hub)
     if len(T) < min_cover:
@@ -58,13 +84,20 @@ def find_hubs(puzzle, kmax=256, tol=2000, min_cover=3, max_hubs=6, min_hub=10 **
 
 
 def find_factor_hubs(puzzle, min_factor=1000, min_cover=2, max_hubs=12):
-    """Exact shared factors of any size (no limit on the cofactor).
+    """Find exact factors shared by two or more targets, with any cofactor size.
 
-    Candidates are pairwise gcds of targets (and gcds of those gcds, so a factor
-    shared by many targets is found even when pairs share more). A hub is kept
-    if it divides at least `min_cover` targets that no earlier hub already
-    covers better. Returns hubs smallest first (so small hubs can help build
-    the larger ones)."""
+    Candidates are pairwise gcds of targets and gcds of those gcds. A hub is skipped
+    only if it divides the same targets as an already chosen hub it divides.
+
+    Args:
+        puzzle (Puzzle): The puzzle.
+        min_factor (int): Smallest shared factor considered.
+        min_cover (int): Minimum number of targets the factor must divide.
+        max_hubs (int): Maximum number of hubs returned.
+
+    Returns:
+        list[int]: Hub values, smallest first (small hubs can help build larger ones).
+    """
     from math import gcd
     starts = set(puzzle.starting_values)
     T = sorted(t for t in set(puzzle.targets) - starts if t >= min_factor)
