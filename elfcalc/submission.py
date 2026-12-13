@@ -1,7 +1,9 @@
 """Submission CSV IO, scoring, and the best-program store."""
 import csv
+import datetime
 import json
 import os
+import shutil
 import time
 
 from .validator import validate_program
@@ -127,8 +129,6 @@ class BestStore:
         Returns:
             str | None: Path of the backup, or None if the store file does not exist yet.
         """
-        import shutil
-        import datetime
         if not os.path.exists(self.path):
             return None
         folder = os.path.join(os.path.dirname(os.path.abspath(self.path)), "backups")

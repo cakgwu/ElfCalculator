@@ -13,16 +13,22 @@ Commands (run `python main.py <command> -h` for options):
   demo      solve synthetic puzzles - no Kaggle data needed
 """
 import argparse
+import glob
 import os
+import shutil
 import sys
 import time
 from collections import defaultdict
+from math import gcd
 from multiprocessing import Pool
 
 from elfcalc import __version__
+from elfcalc.factor import fmt
 from elfcalc.generator import make_puzzles
 from elfcalc.optimize import solve_puzzle
 from elfcalc.puzzle import load_puzzles
+from elfcalc.rewrite import polish, rebuild, reopt
+from elfcalc.structure import find_factor_hubs
 from elfcalc.submission import (BestStore, load_submission, score_submission,
                                 write_submission)
 
@@ -211,7 +217,6 @@ def _polish_job(args):
     Returns:
         tuple[str, list[list]]: Puzzle id and the rewritten program.
     """
-    from elfcalc.rewrite import polish, rebuild
     puzzle, prog, merge = args
     return puzzle.id, rebuild(puzzle, polish(puzzle, prog, merge=merge))
 
@@ -267,9 +272,6 @@ def cmd_analyze(a):
     Returns:
         None
     """
-    from math import gcd
-    from elfcalc.factor import fmt
-    from elfcalc.structure import find_factor_hubs
     puzzles = load_puzzles(a.puzzles)
     if a.ids:
         want = set(a.ids.split(","))
@@ -306,8 +308,6 @@ def cmd_restore(a):
     Returns:
         None
     """
-    import glob
-    import shutil
     folder = os.path.join(os.path.dirname(os.path.abspath(a.store)), "backups")
     files = sorted(glob.glob(os.path.join(folder, "*.json")))
     if not files:
@@ -336,7 +336,6 @@ def _reopt_job(args):
     Returns:
         tuple[str, list[list]]: Puzzle id and the rewritten program.
     """
-    from elfcalc.rewrite import reopt
     puzzle, prog, seconds = args
     return puzzle.id, reopt(puzzle, prog, time_limit=seconds)
 

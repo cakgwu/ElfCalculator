@@ -7,15 +7,21 @@ import random
 import sys
 import tempfile
 import unittest
+from math import prod
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import main  # noqa: E402
+from elfcalc.factor import factorize, is_prime  # noqa: E402
 from elfcalc.generator import make_puzzles  # noqa: E402
 from elfcalc.optimize import prune, solve_puzzle  # noqa: E402
 from elfcalc.puzzle import Puzzle, load_puzzles, save_puzzles  # noqa: E402
+from elfcalc.rewrite import lower, polish, rebuild, reopt  # noqa: E402
+from elfcalc.solver import KITS, Builder  # noqa: E402
+from elfcalc.structure import find_factor_hubs, find_hubs  # noqa: E402
 from elfcalc.submission import (BestStore, load_submission, score_submission,  # noqa: E402
                                 write_submission)
-from elfcalc.validator import validate_program  # noqa: E402
+from elfcalc.validator import validate_program  # noqa: E402  # noqa: E402
 
 
 def P(starts, targets, limit=10 ** 18, regs=48):
@@ -99,8 +105,6 @@ class TestV13(unittest.TestCase):
     """V1.3 features: named digit kits, hubs and size-weighted budgets."""
     def test_named_kits_and_hubs_valid(self):
         """Every named kit, with a hub, gives a valid program; the planted hub is found."""
-        from elfcalc.solver import Builder, KITS
-        from elfcalc.structure import find_hubs
         H = 123457
         p = P([3, 7], sorted({H * k + e for k, e in [(3, 5), (7, 11), (12, 2), (40, 9)]} | {999}), 10 ** 12)
         self.assertIn(H, find_hubs(p, min_hub=1000) or [H])
@@ -110,7 +114,6 @@ class TestV13(unittest.TestCase):
 
     def test_budgets_scale(self):
         """Bigger programs get more time; --flat gives equal time."""
-        import main
         ps = make_puzzles(4, seed=2)
         with tempfile.TemporaryDirectory() as d:
             store = BestStore(os.path.join(d, "b.json"))
@@ -126,7 +129,6 @@ class TestV14Rewrite(unittest.TestCase):
     """V1.4 dependency-graph rewriting."""
     def test_rederive_beats_dead_code_prune(self):
         """Re-derivation removes a helper that dead-code pruning cannot."""
-        from elfcalc.rewrite import polish
         p = P([2, 3], [6, 12])
         prog = [["+", 0, 0, 2], ["+", 2, 0, 3], ["*", 2, 1, 4]]   # 4, 6=4+2, 12=4*3
         self.assertTrue(validate_program(p, prog).ok)
@@ -137,8 +139,6 @@ class TestV14Rewrite(unittest.TestCase):
 
     def test_polish_and_rebuild_never_worse(self):
         """Polish (with merge) and rebuild never lengthen or break a program."""
-        from elfcalc.rewrite import polish, rebuild
-        from elfcalc.solver import Builder
         for p in make_puzzles(12, seed=11):
             prog = Builder(p, kit=8).solve()
             out = rebuild(p, polish(p, prog, merge=True))
@@ -147,7 +147,6 @@ class TestV14Rewrite(unittest.TestCase):
 
     def test_lower_respects_register_limit(self):
         """Register lowering produces a valid program on a small register file."""
-        from elfcalc.rewrite import lower
         vals = [4, 8, 16]
         prog = lower(P([2], [16], regs=4), vals)
         self.assertTrue(validate_program(P([2], [16], regs=4), prog).ok)
@@ -157,8 +156,6 @@ class TestV15Factor(unittest.TestCase):
     """V1.5 factorization and shared-factor hubs."""
     def test_factorize(self):
         """Factorizations multiply back to n and contain only primes."""
-        from math import prod
-        from elfcalc.factor import factorize, is_prime
         for n in [1, 2, 555, 120780, 2 ** 61 - 1, 1000000007 * 998244353, 10 ** 18, 999999999999999989]:
             f = factorize(n)
             self.assertEqual(prod(p ** e for p, e in f), n)
@@ -166,8 +163,6 @@ class TestV15Factor(unittest.TestCase):
 
     def test_factor_hubs_and_move(self):
         """Multiplication-table puzzles: all shared factors are found and the program is valid."""
-        from elfcalc.solver import Builder
-        from elfcalc.structure import find_factor_hubs
         a, b, c = 1000003, 777781, 999331
         p = P([3, 7], sorted([a * b, a * c, b * c, 12345]), 10 ** 13)
         hubs = find_factor_hubs(p)
@@ -180,14 +175,12 @@ class TestV16Joint(unittest.TestCase):
     """V1.6 joint helper selection."""
     def test_joint_valid(self):
         """Joint mode always produces valid programs."""
-        from elfcalc.solver import Builder
         for p in make_puzzles(10, seed=21):
             prog = Builder(p, kit="wide", joint=True).solve()
             self.assertTrue(validate_program(p, prog).ok, p.id)
 
     def test_shared_two_step_helper(self):
         """Targets that share one helper are solved validly in joint mode."""
-        from elfcalc.solver import Builder
         # 1000 is one step from {10} (10*10*... no): give 100 as a start so 1000 = 100*10
         p = P([10, 100], [1003, 1007, 1011])   # all three are 1000 + (3|7|11)
         prog = Builder(p, kit=0, joint=True).solve()
@@ -198,8 +191,6 @@ class TestV17(unittest.TestCase):
     """V1.7 window re-optimizer and backups."""
     def test_reopt_never_worse_and_valid(self):
         """The window re-optimizer never lengthens or breaks a program."""
-        from elfcalc.rewrite import reopt
-        from elfcalc.solver import Builder
         for p in make_puzzles(8, seed=31):
             prog = Builder(p, kit=8).solve()
             out = reopt(p, prog, time_limit=5)

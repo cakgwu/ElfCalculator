@@ -3,6 +3,8 @@
 Tracks register contents, the value pool, an incremental one-step closure (R1)
 and register allocation (LRU, never evicting protected values).
 """
+import math
+
 from .validator import apply_op
 
 
@@ -302,5 +304,4 @@ def _isqrt(n):
     Returns:
         int: floor(sqrt(n)).
     """
-    import math
     return math.isqrt(n)

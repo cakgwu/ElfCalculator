@@ -9,9 +9,8 @@ Every intermediate joins the pool, so later targets reuse earlier work.
 """
 import math
 import random
-from math import gcd
-from functools import reduce
 from bisect import bisect_left
+from functools import reduce
 
 from .machine import Machine
 
@@ -223,7 +222,7 @@ class Builder:
             return min(wgt * math.log(q) / lnb, rw * math.log10(q))
 
         def near(t):
-            """Cheap values closest to t (the neighbours on each side).
+            """Cheap values closest to t (the neighbors on each side).
 
             Args:
                 t (int): Value to look up.
@@ -775,7 +774,7 @@ class Builder:
         if not m.has(base) and m.one_step(base) is not None:
             out.append(base)
         acc = base
-        for kind, B, rr, sign in reversed(steps[-2:]):
+        for kind, B, rr, _sign in reversed(steps[-2:]):
             if kind in ("res", "res2"):
                 for z in (B, rr):
                     if not m.has(z) and m.one_step(z) is not None:
@@ -856,7 +855,7 @@ class Builder:
         """
         m = self.m
         if self.gcd_seed and m.remaining:
-            g = reduce(gcd, m.remaining)
+            g = reduce(math.gcd, m.remaining)
             if g > 1:
                 self.build(g)
         if self.kit:

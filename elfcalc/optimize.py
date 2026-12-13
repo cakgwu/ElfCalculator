@@ -2,9 +2,9 @@
 import random
 import time
 
-from .solver import Builder, BuildError
-from .structure import find_hubs, find_factor_hubs
 from .rewrite import polish, rebuild
+from .solver import BuildError, Builder
+from .structure import find_factor_hubs, find_hubs
 from .validator import is_valid
 
 # Fixed builder settings tried first (seed 0), before random variants.

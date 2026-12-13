@@ -73,7 +73,7 @@ def find_hubs(puzzle, kmax=256, tol=2000, min_cover=3, max_hubs=6, min_hub=10 **
             scored.append((len(cov), -H, H, frozenset(cov)))
     scored.sort(reverse=True)
     hubs, covered = [], set()
-    for c, _, H, cov in scored:
+    for _count, _neg_h, H, cov in scored:
         new = cov - covered
         if len(new) >= min_cover and H not in puzzle.targets:
             hubs.append(H)
@@ -98,7 +98,6 @@ def find_factor_hubs(puzzle, min_factor=1000, min_cover=2, max_hubs=12):
     Returns:
         list[int]: Hub values, smallest first (small hubs can help build larger ones).
     """
-    from math import gcd
     starts = set(puzzle.starting_values)
     T = sorted(t for t in set(puzzle.targets) - starts if t >= min_factor)
     cands = set()
@@ -120,7 +119,7 @@ def find_factor_hubs(puzzle, min_factor=1000, min_cover=2, max_hubs=12):
             scored.append(((len(cov) - 1) * len(str(H)), H, cov))
     scored.sort(reverse=True)
     hubs, chosen = [], []
-    for score, H, cov in scored:
+    for _score, H, cov in scored:
         if H in puzzle.targets or H in starts:
             continue
         # redundant: a factor of an already chosen hub that covers the same targets

@@ -13,11 +13,9 @@ earlier values (a op b), not just the one the builder used. Then:
              the result is replay-validated. Invalid or longer -> keep original.
 """
 import math
+import time
+
 from .validator import apply_op, is_valid
-
-# The four calculator operations.
-OPS = ("+", "-", "*", "/")
-
 
 def _values(puzzle, program):
     """Distinct values a program computes, in order of first appearance.
@@ -198,7 +196,7 @@ class _Graph:
         del self.alld[x]
         for v, d in added:
             self.alld[v].remove(d)
-        for y, us in self.users.items():
+        for us in self.users.values():
             us.discard(x)
         self.users.pop(x, None)
 
@@ -674,8 +672,7 @@ def reopt(puzzle, program, window=6, cap=300, time_limit=None):
     Returns:
         list[list]: A valid program no longer than the input.
     """
-    import time as _t
-    t0 = _t.time()
+    t0 = time.time()
     order = _values(puzzle, program)
     g = _Graph(puzzle, order)
     kept = list(order)
@@ -685,7 +682,7 @@ def reopt(puzzle, program, window=6, cap=300, time_limit=None):
     i = 0
     changed_any = False
     while i < len(kept):
-        if time_limit and _t.time() - t0 > time_limit:
+        if time_limit and time.time() - t0 > time_limit:
             break
         win = kept[i:i + window]
         later = kept[i + window:]
@@ -732,23 +729,6 @@ def reopt(puzzle, program, window=6, cap=300, time_limit=None):
     if prog is not None and len(prog) < len(program) and is_valid(puzzle, prog):
         return prog
     return program
-
-
-def _ops_of(v, g):
-    """All operands that appear in any derivation of v.
-
-    Args:
-        v (int): Value.
-        g (_Graph): Value graph.
-
-    Returns:
-        set[int]: Operand values.
-    """
-    out = set()
-    for _, a, b in g.alld.get(v, []):
-        out.add(a)
-        out.add(b)
-    return out
 
 
 def _order_outputs(outputs, S):
