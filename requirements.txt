@@ -1,1 +1,3 @@
-# No third-party packages required - Python 3.10+ standard library only.
+# Core: Python 3.10+ standard library only.
+# Optional: scipy enables `recombine` and the recombination step of `focus`.
+scipy>=1.9

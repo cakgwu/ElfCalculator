@@ -1,7 +1,7 @@
-# ElfCalculator V1.7.3
+# ElfCalculator V1.7.6
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
-Pure Python 3.10+ standard library. No third-party packages.
+Pure Python 3.10+ standard library. One optional package: `scipy` (for `recombine`, and the recombination step of `focus`): `pip install scipy`.
 
 ## 1. Problem
 
@@ -37,6 +37,12 @@ The run configurations appear in the PyCharm toolbar:
 | 5 Stats | `python main.py stats` |
 | 6 Export submission | `python main.py export` |
 | 7 Unit tests | `python -m unittest discover -s tests -v` |
+| 8 Polish stored programs | `python main.py polish` |
+| 9 Gap report | `python main.py gap` |
+| 10 Recombine public CSVs | `python main.py recombine "pub/**/*.csv" --seconds 60` |
+| 11 Exact (small puzzles) | `python main.py exact --max-len 20 --seconds 60` |
+| 12 Focus worst 50 | `python main.py focus "pub/**/*.csv" --worst 50 --seconds 600` |
+| 13 LNS worst 100 | `python main.py lns --worst 100 --seconds 600` |
 
 ## 3. Workflow
 
@@ -48,7 +54,12 @@ The run configurations appear in the PyCharm toolbar:
 5. **Undo.** `merge`, `polish`, `solve` and `reopt` first copy the store to `results/backups/` (timestamped). `restore --list` shows them with totals. `restore` puts back the latest, or `restore --n K` a chosen one. The current store is backed up first, so a restore can be undone too.
 6. **Window re-optimizer.** `reopt --seconds 30` slides a 6-value window over each stored program. Inside it, targets and values used later must survive. The other helpers are rebuilt with fewer new ones (none, or one) if that keeps everything derivable. Never worse; replay-validated.
 7. **Merge.** `merge other.csv ...` folds in programs from any other submission. The shorter valid program wins per puzzle.
-8. **Practice data.** `solve --puzzles data/practice_puzzles.csv --store results/practice.json --out submissions/practice.csv`, then `stats` with the same paths. Reports instructions vs. `lower_bound` by family and tier.
+8. **Gap report.** `gap` ranks every puzzle by *excess*: program length minus the median length of its 15 nearest peers (same number of missing targets and similar mean target digits). Writes `results/gap_report.csv` (rank, length, trivial lower bound, peers, excess, proved-optimal flag). `--worst N` in `recombine` and `focus` takes the top N rows. Target size explains length much better than the value limit: on the 124,450 store the positive excess sums to about 3,900 instructions.
+9. **Recombine.** `recombine "pub/**/*.csv"` reads any number of submission CSVs or store JSONs (patterns are expanded by the program, so they work on Windows). Per puzzle it keeps the union of all values of all valid programs, adds new helper values that make at least `--min-hits` targets one step away (`--expand` rounds, `--cap` per round), and solves a mixed-integer program (scipy/HiGHS) for the fewest values that still build every target. Cycles are removed with lazy cuts, which keeps the model small (about 0.5 s for a 700-value pool). Only strictly shorter programs are accepted. A "proved" result means no shorter program exists *inside that pool*, and is recorded in `results/proofs.json`.
+10. **Exact.** `exact` runs an exact search on programs up to `--max-len` instructions. Targets are produced as soon as they are one step away, and only helper values branch (iterative deepening on the helper count; the last helper is generated backward from the targets). It proves programs optimal or shortens them; when the time budget runs out it reports a proven lower bound. Proofs go to `results/proofs.json` and the gap report ranks proven puzzles last.
+11. **Focus.** `focus "pub/**/*.csv" --worst 50 --seconds 600` spends a large budget on each of the worst puzzles. Every round: a fresh construction with a new seed (its values join the puzzle's value bank even if it is longer), recombination over the bank plus new helpers, then `reopt` with a window that grows by round. Saves after every puzzle; Ctrl+C stops safely. Meant for overnight runs.
+12. **LNS.** `lns --worst 100 --seconds 600` runs a large neighborhood search with sideways moves. A move removes k nearby helper values (k = 1 is a one-helper swap), keeps the later values, and adds as few new helpers as possible so everything is derivable again (one helper exhaustively, two by sampling). Shorter results are always kept, equal-length ones with probability `--sideways` (0.3), and after `--stall` moves without progress a kick inserts shared helpers (each serving two or more targets) so the search can leave a local optimum. Every state must fit in 48 registers. The other tools accept only strictly shorter programs and stop at the first local optimum; LNS walks across plateaus. Change `--seed` for a different search path.
+13. **Practice data.** `solve --puzzles data/practice_puzzles.csv --store results/practice.json --out submissions/practice.csv`, then `stats` with the same paths. Reports instructions vs. `lower_bound` by family and tier.
 
 The store `results/best_programs.json` only ever accepts a program that is valid **and** shorter. Runs are safe to interrupt. Progress is saved every 25 puzzles and on exit.
 
@@ -82,7 +93,7 @@ Each builder grows a shared value pool on a 48-register machine:
 ## 5. Project layout
 
 ```
-main.py              CLI (solve / validate / merge / export / stats / demo)
+main.py              CLI (solve / validate / merge / export / stats / gap / recombine / exact / focus / lns / demo)
 elfcalc/puzzle.py    Puzzle model, CSV loading
 elfcalc/validator.py Exact replay validator (official rules)
 elfcalc/submission.py Submission IO, scoring, BestStore
@@ -91,11 +102,16 @@ elfcalc/solver.py    Builder: quick hits, two-step, beam search, replay
 elfcalc/optimize.py  Portfolio variants, pruning
 elfcalc/rewrite.py   Dependency-graph rewriting: polish, rebuild, register lowering
 elfcalc/structure.py Hidden-hub detection (approximate and exact shared factors)
+elfcalc/gapreport.py Gap report: excess over peer puzzles, proofs file
+elfcalc/recombine.py Value pools from many programs, helper expansion, MILP recombination
+elfcalc/exact.py     Exact search on helper counts (optimality proofs, lower bounds)
+elfcalc/focus.py     Long multi-method run on one puzzle (fresh build, recombine, reopt)
+elfcalc/lns.py       Large neighborhood search with sideways moves and kicks
 elfcalc/factor.py    Prime factorization (Miller-Rabin, Pollard rho)
 elfcalc/generator.py Synthetic puzzles for testing without data
 tests/               unittest suite
 data/                Kaggle CSVs (not included - competition data)
-results/             best_programs.json (best valid program per puzzle)
+results/             best_programs.json (best valid program per puzzle), proofs.json, gap_report.csv
 submissions/         submission.csv
 ```
 
@@ -112,13 +128,74 @@ Merged public Kaggle notebook outputs into the store with `merge`. Every program
 | Date | Source notebook | Author | Public LB | Files merged |
 |---|---|---|---|---|
 | 2026-11-22 | Santa 2026, Source-Aware Frontier, LB 130,890 | goodpjw2008 | 130,890 | `submission.csv` (saved as `pub_frontier.csv`), `submission_live_merge.csv` (saved as `pub_live_merge.csv`) |
+| 2026-12-12 | Santa 2026, Source-Aware Frontier (`goodpjw2008/santa-2026-source-aware-frontier-lb-130-885`) | goodpjw2008 | newer version | output folder `pub\frontier` |
+| 2026-12-12 | Santa 2026, Best Public Score, a Gift per Run (`asteriospanoras/santa-2026-best-public-score-a-gift-per-run`) | asteriospanoras | newer version | output folder `pub\gift` |
+| 2026-12-12 | Santa 2026, Where Your Instructions Go Missing (`asteriospanoras/santa-2026-where-your-instructions-go-missing`) | asteriospanoras | newer version | output folder `pub\missing` |
+| 2026-12-12 | Rudolph the Red-Nosed Register Allocator (`alexchilton/rudolph-the-red-nosed-register-allocator`) | alexchilton | 124,509 | output folder `pub\rudolph` |
+| 2026-12-12 | Santa 2026, Open Frontier, LB 124,509 (`ozertuu/santa-2026-open-frontier-lb-124-509`) | ozertuu | 124,509 | output folder `pub\openfrontier` |
+| 2026-12-12 | Santa 2026, Deep Rebuild Annealing, LB 124,509 (`goodpjw2008/santa-2026-deep-rebuild-annealing-lb-124-509`) | goodpjw2008 | 124,509 | output folder `pub\annealing` |
+| 2026-12-12 | Santa 2026, Live Intel & Frontier, LB 124,509 (`boruikang/santa-2026-live-intel-frontier-lb-124-509`) | boruikang | 124,509 | output folder `pub\liveintel` |
+| 2026-12-12 | Santa 2026 Verified Merge (`ghazarosbarseghyan91/santa-2026-verified-merge`) | ghazarosbarseghyan91 | 124,509 | output folder `pub\verified` |
+| 2026-12-12 | Santa 2026, LB 124,509, Register Wall Atlas (`jinusun/santa-2026-lb-124-509-register-wall-atlas`) | jinusun | 124,509 | output folder `pub\wallatlas` |
+| 2026-12-12 | 100k is probably out of reach. trying to prove it (`viktorbarbarich/100k-is-probably-out-of-reach-trying-to-prove-it`) | viktorbarbarich | 124,509 | output folder `pub\viktor` |
+| 2026-12-12 | Engine Race: triwalk vs Value-Set LNS (`leoprovorov/engine-race-triwalk-vs-value-set-lns`) | leoprovorov | 124,510 | output folder `pub\enginerace` |
+| 2026-12-12 | Santa 2026, 124,516 with a 48-register schedule (`minoriendou/santa-2026-124-516-with-a-48-register-schedule`) | minoriendou | 124,516 | output folder `pub\minori` |
+| 2026-12-12 | 124,518, Find a Shortcut from Scratch on CPU (`kirilltym/124-518-find-a-shortcut-from-scratch-on-cpu`) | kirilltym | 124,518 | output folder `pub\kirill` |
+| 2026-12-15 | `alexchilton/rudolph-the-red-nosed-register-allocator` | alexchilton | 124,450 | `pub_alexchilton__rudolph-the-red-nosed-register-allocator.csv` |
+| 2026-12-15 | `ozertuu/santa-2026-open-frontier-lb-124-450` | ozertuu | 124,450 | `pub_ozertuu__santa-2026-open-frontier-lb-124-450.csv` |
+| 2026-12-15 | `avazaku/elf-calc-live-range-compactor` | avazaku | 124,450 | `pub_avazaku__elf-calc-live-range-compactor.csv` |
+| 2026-12-15 | `viktorbarbarich/100k-is-probably-out-of-reach-trying-to-prove-it` | viktorbarbarich | 124,450 | `pub_viktorbarbarich__100k-is-probably-out-of-reach-trying-to-prove-it.csv` |
+| 2026-12-15 | `farshidamira/opprime-six-public-programs-in-1-place` | farshidamira | 124,450 | `pub_farshidamira__opprime-six-public-programs-in-1-place.csv` |
+| 2026-12-15 | `jinusun/santa-2026-lb-124-450-register-wall-atlas` | jinusun | 124,450 | `pub_jinusun__santa-2026-lb-124-450-register-wall-atlas.csv` |
+| 2026-12-15 | `boruikang/santa-2026-live-intel-frontier-lb-124-450` | boruikang | 124,450 | `pub_boruikang__santa-2026-live-intel-frontier-lb-124-450.csv` |
+| 2026-12-15 | `goodpjw2008/santa-2026-deep-rebuild-annealing-lb-124-450` | goodpjw2008 | 124,450 | `pub_goodpjw2008__santa-2026-deep-rebuild-annealing-lb-124-450.csv` |
+| 2026-12-15 | `proamari/the-elf-calculator-drawn-santa-2026` | proamari | 124,450 | `pub_proamari__the-elf-calculator-drawn-santa-2026.csv` |
+| 2026-12-15 | `dennis6886/santa-2026-public-program-portfolio` | dennis6886 | 124,450 | `pub_dennis6886__santa-2026-public-program-portfolio.csv` |
+| 2026-12-15 | `leoprovorov/engine-race-triwalk-vs-value-set-lns` | leoprovorov | 124,450 | `pub_leoprovorov__engine-race-triwalk-vs-value-set-lns.csv` |
+| 2026-12-15 | `eldlabl0/santa-s-not-real` | eldlabl0 | 124,450 | `pub_eldlabl0__santa-s-not-real.csv` |
+| 2026-12-15 | `prvsiyan/santa-is-not-happy` | prvsiyan | 124,451 | `pub_prvsiyan__santa-is-not-happy.csv` |
+| 2026-12-15 | `evgendvorkin/santa-2026-inside-the-elf-s-calculator` | evgendvorkin | 124,455 | `pub_evgendvorkin__santa-2026-inside-the-elf-s-calculator.csv` |
+| 2026-12-15 | `kalidenaiarys/santa-2026-register-rewrites-lb-124-456` | kalidenaiarys | 124,456 | `pub_kalidenaiarys__santa-2026-register-rewrites-lb-124-456.csv` |
 
-Command:
+Commands (2026-11-22):
 ```
 python main.py merge pub_frontier.csv pub_live_merge.csv
 python main.py polish
 python main.py validate
 ```
+
+Commands (2026-12-12), run from the project folder:
+```
+kaggle kernels output goodpjw2008/santa-2026-source-aware-frontier-lb-130-885 -p pub\frontier
+kaggle kernels output asteriospanoras/santa-2026-best-public-score-a-gift-per-run -p pub\gift
+kaggle kernels output asteriospanoras/santa-2026-where-your-instructions-go-missing -p pub\missing
+dir pub\frontier pub\gift pub\missing
+python main.py merge <the CSV files listed by dir>
+python main.py validate
+```
+
+Commands (2026-12-12, second round): one `kaggle kernels output <author>/<notebook> -p pub\<folder>` per notebook above, then every CSV merged at once (Windows does not expand `*` for Python):
+```
+python -c "import glob,subprocess,sys; subprocess.run([sys.executable,'main.py','merge',*glob.glob('pub/**/*.csv',recursive=True)])"
+python main.py validate
+```
+
+Commands (2026-12-15): each notebook's `submission.csv` was downloaded from its Output tab and saved as `pub_<author>__<notebook>.csv`, then moved into `pub\dec15` and merged at once:
+```
+mkdir pub\dec15
+move "%USERPROFILE%\Downloads\pub_*.csv" pub\dec15\
+python -c "import glob,subprocess,sys; subprocess.run([sys.executable,'main.py','merge',*glob.glob('pub/dec15/*.csv')])"
+python main.py validate
+```
+
+Score history from merging:
+
+| Date | Score | Source |
+|---|---|---|
+| 2026-11-22 | 130,890 | Source-Aware Frontier (first merge) |
+| 2026-12-12 | 125,152 | Source-Aware Frontier, Gift per Run, Where Your Instructions Go Missing (newer versions) |
+| 2026-12-12 | 124,509 | Ten top public notebooks (public frontier 124,509) |
+| 2026-12-15 | **124,450** | Fifteen top public notebooks (public frontier 124,450) |
 
 Rules note (Kaggle Rules C5d, B7, C14): code shared publicly with all participants may be used, so merged programs are fine for leaderboard ranking. A prize claim needs code that generates the winning submission and a warranty that the submission is the participant's own original work. A merged public submission alone would not satisfy that.
 
@@ -136,3 +213,17 @@ Rules note (Kaggle Rules C5d, B7, C14): code shared publicly with all participan
 - **V1.7.1** – `merge` skips missing or unreadable files with a warning instead of stopping, so improvements from the other files are still saved.
 - **V1.7.2** – Documentation only: every module, class, method and function has a full docstring (purpose, arguments, return values, exceptions), constants are commented, and every test has a docstring. No behavior change.
 - **V1.7.3** – Code cleanup, no behavior change (verified: identical programs before and after). All imports moved to the top of each file, merged, de-duplicated and sorted (standard library first, then project). Removed dead code: unused `_ops_of` helper, unused `OPS` constant in `rewrite.py`, unused loop variables. American English throughout ("neighbors"). Every class, function, parameter, return value and exception documented (147 checked automatically).
+- **2026-12-12 (no code change)** – Merged newer outputs of three public notebooks (see section 7): score 125,152 with V1.7.3.
+- **2026-12-12, second merge (no code change)** – Merged the ten top public notebooks (see section 7): score 124,509 with V1.7.3, equal to the public frontier.
+- **2026-12-15 (V1.7.4, no code change)** – Merged the fifteen top public notebooks (see section 7): score 124,450, equal to the public frontier.
+- **V1.7.5** – Four new commands, from ideas in the competition forum (recombination, per-puzzle bounds, long focused runs):
+  - `gap`: ranks puzzles by excess over peer puzzles (same target count, similar mean target digits) and writes `results/gap_report.csv`.
+  - `recombine`: union of the values of many programs plus new shared helpers, solved as a mixed-integer program with lazy cycle cuts (optional `scipy`). Records "no shorter program in this pool" proofs.
+  - `exact`: exact search over helper counts; proves small programs optimal or gives a proven lower bound.
+  - `focus`: long run per puzzle that loops fresh construction, recombination and a growing `reopt` window.
+  - Four new PyCharm run configurations (9–12), six new unit tests (24 in total).
+  - Measured on the 124,450 store with the banks available here (Nov 22 merge 130,890, own runs 197,530): recombination proved all 1,000 puzzles at their current length; with helper expansion, no gain on the puzzles tested. Exact search proved all 16 programs of 12 instructions or fewer optimal; on programs of about 16 instructions it rules out only 4–5 of about 10 helpers within 20 s (lower bounds, not optima). Gains, if any, need more diverse program banks (`pub/**/*.csv`) and long `focus` runs.
+- **2026-12-16 to 2026-12-22 (V1.7.5 runs, no code change)** – `recombine` over 21 public CSVs: 999 of 1,000 puzzles proved (no shorter program in the pool), 1 timeout, 0 improved. `focus` overnight (13,521 s): 0 improved. Score stays 124,450.
+- **V1.7.6** – New `lns` command (elfcalc/lns.py): large neighborhood search with sideways moves and kicks, as described in the competition forum for goodpjw2008's LNS notebook. PyCharm run configuration 13, one new unit test (25 in total).
+  - Key detail: programs are deep chains, so removing one early helper makes most later values underivable. The destroy step keeps those values and the repair must make them derivable again; dropping them instead left nothing repairable.
+  - Measured: on 8 smaller puzzles of the 124,450 store (41–78 instructions, high gap-report excess), 5 minutes each (23,000–80,000 moves, 300–900 sideways moves, 76–250 kicks): 0 improved. On weaker programs from our own solver, LNS improved where polish, rebuild and reopt had stopped (58 -> 55, 89 -> 87, 60 -> 57, 101 -> 100), so the search works, but the public programs are beyond what it finds in minutes. Large puzzles run at about 9 moves/s (160–270 on small ones).

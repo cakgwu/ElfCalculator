@@ -12,16 +12,20 @@ from math import prod
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import main  # noqa: E402
+from elfcalc.exact import exact  # noqa: E402
 from elfcalc.factor import factorize, is_prime  # noqa: E402
+from elfcalc.gapreport import gap_rows, load_proofs, save_proof, worst_ids  # noqa: E402
+from elfcalc.lns import lns  # noqa: E402
 from elfcalc.generator import make_puzzles  # noqa: E402
 from elfcalc.optimize import prune, solve_puzzle  # noqa: E402
 from elfcalc.puzzle import Puzzle, load_puzzles, save_puzzles  # noqa: E402
+from elfcalc.recombine import HAVE_SCIPY, build_pools, expand_pool, recombine, value_pool  # noqa: E402
 from elfcalc.rewrite import lower, polish, rebuild, reopt  # noqa: E402
 from elfcalc.solver import KITS, Builder  # noqa: E402
 from elfcalc.structure import find_factor_hubs, find_hubs  # noqa: E402
 from elfcalc.submission import (BestStore, load_submission, score_submission,  # noqa: E402
                                 write_submission)
-from elfcalc.validator import validate_program  # noqa: E402  # noqa: E402
+from elfcalc.validator import validate_program  # noqa: E402
 
 
 def P(starts, targets, limit=10 ** 18, regs=48):
@@ -208,6 +212,88 @@ class TestV17(unittest.TestCase):
             bk = store.backup("test")
             self.assertTrue(os.path.exists(bk))
             self.assertEqual(BestStore(bk).total(ps), store.total(ps))
+
+
+class TestV175(unittest.TestCase):
+    """Gap report, recombination and exact search (V1.7.5)."""
+
+    def setUp(self):
+        """Puzzle with starts 2, 3 and targets 25, 30; optimum is 5, 25, 30 (3 instructions)."""
+        self.p = P([2, 3], [25, 30])
+        self.long = lower(self.p, [5, 25, 6, 30])      # 30 = 5 * 6 -> 4 instructions
+
+    @unittest.skipUnless(HAVE_SCIPY, "scipy not installed")
+    def test_recombine_finds_shorter(self):
+        """Recombination drops the needless helper 6 and builds 30 = 25 + 5."""
+        prog, info = recombine(self.p, self.long, value_pool(self.p, [self.long]))
+        self.assertEqual(info["status"], "improved")
+        self.assertEqual(len(prog), 3)
+        self.assertTrue(validate_program(self.p, prog).ok)
+
+    @unittest.skipUnless(HAVE_SCIPY, "scipy not installed")
+    def test_recombine_proves_optimal_pool(self):
+        """With the optimal program as incumbent, nothing shorter exists in the pool."""
+        best = lower(self.p, [5, 25, 30])
+        prog, info = recombine(self.p, best, value_pool(self.p, [self.long, best]))
+        self.assertIsNone(prog)
+        self.assertEqual(info["status"], "proved")
+
+    @unittest.skipUnless(HAVE_SCIPY, "scipy not installed")
+    def test_recombine_uses_expanded_helper(self):
+        """A helper missing from every program (5) is found by expand_pool."""
+        p = P([2, 3], [10, 15])
+        bad = lower(p, [4, 6, 10, 9, 15])                    # 10 = 4 + 6, 15 = 9 + 6
+        extra = expand_pool(p, value_pool(p, [bad]), min_hits=2)
+        self.assertIn(5, extra)                              # 10 = 5 * 2, 15 = 5 * 3
+        prog, info = recombine(p, bad, value_pool(p, [bad]), extra=extra)
+        self.assertEqual(len(prog), 3)
+
+    def test_exact_improves_and_proves(self):
+        """Exact search shortens the 4-instruction program and proves 3 optimal."""
+        prog, info = exact(self.p, self.long, time_limit=10)
+        self.assertEqual(info["status"], "improved")
+        self.assertEqual(len(prog), 3)
+        again, info = exact(self.p, prog, time_limit=10)
+        self.assertIsNone(again)
+        self.assertEqual(info["status"], "optimal")
+        self.assertEqual(info["lower_bound"], 3)
+
+    def test_gap_rows_and_proofs(self):
+        """Programs at the trivial bound are optimal and ranked last; proofs persist."""
+        a = P([2, 3], [25, 30])
+        a.id = "a"
+        b = P([2, 3], [5, 6])
+        b.id = "b"
+        progs = {"a": self.long, "b": lower(b, [5, 6])}
+        rows = gap_rows([a, b], progs)
+        self.assertEqual([r["id"] for r in rows], ["a", "b"])
+        self.assertEqual(rows[1]["optimal"], "yes")
+        self.assertEqual(worst_ids(rows, 5), ["a"])
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "proofs.json")
+            save_proof(path, "a", 3, "exact", "optimal")
+            self.assertEqual(load_proofs(path)["a"]["exact"]["length"], 3)
+
+    def test_lns_shortens(self):
+        """LNS drops the needless helper 6 (30 = 25 + 5) and returns a valid program."""
+        prog, info = lns(self.p, self.long, time_limit=2, seed=3)
+        self.assertEqual(len(prog), 3)
+        self.assertTrue(validate_program(self.p, prog).ok)
+        self.assertEqual(info["start"], 4)
+        self.assertEqual(info["end"], 3)
+
+    def test_build_pools_skips_invalid(self):
+        """Invalid programs add no values; the shortest valid program is kept."""
+        p = self.p
+        p.id = "scored_0001"
+        good = lower(p, [5, 25, 30])
+        with tempfile.TemporaryDirectory() as d:
+            write_submission(os.path.join(d, "g.csv"), [p], {p.id: good})
+            write_submission(os.path.join(d, "b.csv"), [p], {p.id: [["*", 0, 0, 2]]})
+            pools, best = build_pools([p], [os.path.join(d, "g.csv"), os.path.join(d, "b.csv")],
+                                      log=lambda *_: None)
+        self.assertEqual(pools[p.id], {5, 25, 30})
+        self.assertEqual(len(best[p.id]), 3)
 
 
 class TestIO(unittest.TestCase):

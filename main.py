@@ -10,6 +10,11 @@ Commands (run `python main.py <command> -h` for options):
   merge     fold other submission CSVs into the best store (keeps shorter valid)
   export    write a submission from the best store (sample_submission fills gaps)
   stats     score breakdown of the best store (by family when practice data)
+  gap       rank puzzles by how long their programs are for their kind (writes a CSV)
+  recombine shortest program from the union of many programs' values (needs scipy)
+  exact     exact search: prove small programs optimal or shorten them
+  focus     long multi-method run on the worst puzzles from the gap report
+  lns       large neighborhood search with sideways moves (walks across plateaus)
   demo      solve synthetic puzzles - no Kaggle data needed
 """
 import argparse
@@ -23,10 +28,16 @@ from math import gcd
 from multiprocessing import Pool
 
 from elfcalc import __version__
+from elfcalc.exact import exact
 from elfcalc.factor import fmt
+from elfcalc.focus import focus
+from elfcalc.gapreport import (gap_rows, load_proofs, save_proof, worst_ids,
+                               write_gap_csv)
 from elfcalc.generator import make_puzzles
+from elfcalc.lns import lns
 from elfcalc.optimize import solve_puzzle
 from elfcalc.puzzle import load_puzzles
+from elfcalc.recombine import HAVE_SCIPY, build_pools, expand_pool, recombine
 from elfcalc.rewrite import polish, rebuild, reopt
 from elfcalc.structure import find_factor_hubs
 from elfcalc.submission import (BestStore, load_submission, score_submission,
@@ -39,6 +50,8 @@ D_PUZZLES = os.path.join(DATA, "puzzles.csv")
 D_SAMPLE = os.path.join(DATA, "sample_submission.csv")
 D_STORE = os.path.join(ROOT, "results", "best_programs.json")
 D_OUT = os.path.join(ROOT, "submissions", "submission.csv")
+D_PROOFS = os.path.join(ROOT, "results", "proofs.json")
+D_GAP = os.path.join(ROOT, "results", "gap_report.csv")
 
 
 # ------------------------------------------------------------------ helpers
@@ -514,6 +527,349 @@ def cmd_demo(a):
     print(f"demo total={total:,}  trivial lb={lb:,}  {time.time() - t0:.1f}s - all programs validated")
 
 
+def _select(puzzles, store, a):
+    """Pick the puzzles a command works on: --ids, else --worst N, else all.
+
+    Args:
+        puzzles (list[Puzzle]): All puzzles.
+        store (BestStore): Program store.
+        a (argparse.Namespace): Parsed arguments (ids, worst, proofs).
+
+    Returns:
+        list[Puzzle]: Selected puzzles that have a stored program.
+    """
+    have = [p for p in puzzles if p.id in store.programs]
+    if getattr(a, "ids", None):
+        want = set(a.ids.split(","))
+        return [p for p in have if p.id in want]
+    if getattr(a, "worst", None):
+        rows = gap_rows(have, store.programs, load_proofs(a.proofs))
+        want = worst_ids(rows, a.worst)
+        by_id = {p.id: p for p in have}
+        return [by_id[i] for i in want]
+    return have
+
+
+def _expand_files(patterns):
+    """Expand file names and glob patterns (Windows shells do not expand them).
+
+    Args:
+        patterns (list[str]): Paths or patterns such as pub/**/*.csv.
+
+    Returns:
+        list[str]: Existing files, sorted, without duplicates.
+    """
+    out = []
+    for pat in patterns:
+        hits = glob.glob(pat, recursive=True)
+        out.extend(hits if hits else [pat])
+    return sorted(dict.fromkeys(out))
+
+
+def cmd_gap(a):
+    """`gap`: rank puzzles by excess over their peers and write a CSV report.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, proofs, report, top).
+
+    Returns:
+        None
+    """
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    rows = gap_rows(puzzles, store.programs, load_proofs(a.proofs))
+    write_gap_csv(a.report, rows)
+    opt = sum(1 for r in rows if r["optimal"] == "yes")
+    pos = sum(r["excess"] for r in rows if r["excess"] > 0 and r["optimal"] != "yes")
+    print(f"ElfCalculator {__version__}: {len(rows)} programs, total={store.total(puzzles):,}, "
+          f"trivial lower bound={sum(r['lb'] for r in rows):,}")
+    print(f"proved optimal: {opt}   sum of positive excess over peers: {pos:,.0f}")
+    print(f"{'rank':>4} {'id':<13}{'len':>5}{'lb':>5}{'tgts':>5}{'digits':>7}{'peers':>7}"
+          f"{'excess':>8}{'pct':>7}")
+    for r in rows[:a.top]:
+        print(f"{r['rank']:>4} {r['id']:<13}{r['length']:>5}{r['lb']:>5}{r['missing']:>5}"
+              f"{r['digits']:>7.1f}{r['peer_median']:>7.0f}{r['excess']:>8.0f}{r['excess_pct']:>6.0f}%")
+    print(f"report: {a.report}")
+
+
+def _recombine_job(args):
+    """Recombine one puzzle in a worker process.
+
+    Args:
+        args (tuple): (puzzle, incumbent, pool, seconds, expand levels, min_hits, cap).
+
+    Returns:
+        tuple[str, list[list] | None, dict]: Puzzle id, shorter program or None, info.
+    """
+    puzzle, inc, pool, seconds, levels, min_hits, cap = args
+    extra = set()
+    for _ in range(levels):
+        extra |= expand_pool(puzzle, pool | extra, min_hits=min_hits, cap=cap)
+    prog, info = recombine(puzzle, inc, pool, extra=extra, time_limit=seconds)
+    info["extra"] = len(extra)
+    return puzzle.id, prog, info
+
+
+def cmd_recombine(a):
+    """`recombine`: shortest program from the union of many programs' values.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, proofs,
+            files, ids, worst, seconds, workers, expand, min_hits, cap).
+
+    Returns:
+        None
+    """
+    if not HAVE_SCIPY:
+        sys.exit("recombine needs scipy:  pip install scipy")
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    files = _expand_files(a.files)
+    pools, best = build_pools(puzzles, files)
+    by_id = {p.id: p for p in puzzles}
+    bk = store.backup("recombine")
+    if bk:
+        print(f"backup: {bk}")
+    before = store.total(puzzles)
+    merged = sum(1 for pid, prog in best.items() if store.offer(by_id[pid], prog))
+    if merged:
+        print(f"{merged} shorter programs taken straight from the files")
+    todo = _select(puzzles, store, a)
+    print(f"ElfCalculator {__version__}: recombining {len(todo)} puzzles from {len(files)} files, "
+          f"expand={a.expand} level(s), up to {a.seconds}s each, total={store.total(puzzles):,}")
+    jobs = [(p, store.programs[p.id], pools[p.id], a.seconds, a.expand, a.min_hits, a.cap)
+            for p in todo]
+    t0, done, improved = time.time(), 0, 0
+    counts = defaultdict(int)
+    pool = Pool(a.workers) if a.workers > 1 else None
+    results = pool.imap_unordered(_recombine_job, jobs) if pool else map(_recombine_job, jobs)
+    try:
+        for pid, prog, info in results:
+            done += 1
+            counts[info["status"]] += 1
+            old = len(store.programs[pid])
+            if prog is not None and store.offer(by_id[pid], prog):
+                improved += 1
+                print(f"  [{done}/{len(todo)}] {pid}: {old} -> {len(prog)}  "
+                      f"total={store.total(puzzles):,}", flush=True)
+            elif info["status"] == "proved":
+                save_proof(a.proofs, pid, old, "recombine",
+                           f"pool={info['pool']} extra={info['extra']} files={len(files)}")
+            if done % 25 == 0:
+                store.save()
+                print(f"  ... {done}/{len(todo)}, total={store.total(puzzles):,}, "
+                      f"{time.time() - t0:.0f}s", flush=True)
+    finally:
+        if pool:
+            pool.terminate()
+        store.save()
+    print("status: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+    print(f"store total {before:,} -> {store.total(puzzles):,} ({improved} improved, "
+          f"{time.time() - t0:.0f}s)")
+    _export(puzzles, store, a.out, a.sample)
+
+
+def _exact_job(args):
+    """Run the exact search on one puzzle in a worker process.
+
+    Args:
+        args (tuple): (puzzle, incumbent, seconds).
+
+    Returns:
+        tuple[str, list[list] | None, dict]: Puzzle id, shorter program or None, info.
+    """
+    puzzle, inc, seconds = args
+    prog, info = exact(puzzle, inc, time_limit=seconds)
+    return puzzle.id, prog, info
+
+
+def cmd_exact(a):
+    """`exact`: prove small programs optimal or shorten them.
+
+    By default runs on every puzzle whose stored program is at most --max-len long.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, proofs,
+            ids, max_len, seconds, workers).
+
+    Returns:
+        None
+    """
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    by_id = {p.id: p for p in puzzles}
+    if a.ids:
+        want = set(a.ids.split(","))
+        todo = [p for p in puzzles if p.id in want and p.id in store.programs]
+    else:
+        todo = [p for p in puzzles if p.id in store.programs
+                and len(store.programs[p.id]) <= a.max_len]
+    bk = store.backup("exact")
+    if bk:
+        print(f"backup: {bk}")
+    before = store.total(puzzles)
+    print(f"ElfCalculator {__version__}: exact search on {len(todo)} puzzles, "
+          f"up to {a.seconds}s each")
+    jobs = [(p, store.programs[p.id], a.seconds) for p in todo]
+    counts = defaultdict(int)
+    pool = Pool(a.workers) if a.workers > 1 else None
+    results = pool.imap_unordered(_exact_job, jobs) if pool else map(_exact_job, jobs)
+    try:
+        for pid, prog, info in results:
+            counts[info["status"]] += 1
+            old = len(store.programs[pid])
+            if prog is not None and store.offer(by_id[pid], prog):
+                print(f"  {pid}: {old} -> {len(prog)} (exact optimum)", flush=True)
+                save_proof(a.proofs, pid, len(prog), "exact", "optimal")
+            elif info["status"] == "optimal":
+                save_proof(a.proofs, pid, old, "exact", "optimal")
+                print(f"  {pid}: {old} proved optimal", flush=True)
+            elif info["status"] == "budget":
+                print(f"  {pid}: {old}, proved lower bound {info['lower_bound']} "
+                      f"(budget used)", flush=True)
+    finally:
+        if pool:
+            pool.terminate()
+        store.save()
+    print("status: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+    print(f"store total {before:,} -> {store.total(puzzles):,}")
+    _export(puzzles, store, a.out, a.sample)
+
+
+def _focus_job(args):
+    """Run the focus runner on one puzzle in a worker process.
+
+    Args:
+        args (tuple): (puzzle, incumbent, pool, seconds, seed, window).
+
+    Returns:
+        tuple[str, list[list], dict]: Puzzle id, best program, info.
+    """
+    puzzle, inc, pool, seconds, seed, window = args
+    prog, info = focus(puzzle, inc, pool, seconds=seconds, seed=seed, window=window)
+    return puzzle.id, prog, info
+
+
+def cmd_focus(a):
+    """`focus`: long multi-method run on the worst puzzles of the gap report.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, proofs,
+            files, ids, worst, seconds, workers, seed, window).
+
+    Returns:
+        None
+    """
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    by_id = {p.id: p for p in puzzles}
+    files = _expand_files(a.files) if a.files else []
+    pools, best = build_pools(puzzles, files) if files else ({p.id: set() for p in puzzles}, {})
+    for pid, prog in best.items():
+        store.offer(by_id[pid], prog)
+    todo = _select(puzzles, store, a)
+    bk = store.backup("focus")
+    if bk:
+        print(f"backup: {bk}")
+    before = store.total(puzzles)
+    hours = len(todo) * a.seconds / max(a.workers, 1) / 3600
+    print(f"ElfCalculator {__version__}: focus on {len(todo)} puzzles, {a.seconds:.0f}s each, "
+          f"{a.workers} worker(s) - about {hours:.1f} h. Ctrl+C stops safely.")
+    if not HAVE_SCIPY:
+        print("  (scipy not installed - recombination step skipped; pip install scipy)")
+    jobs = [(p, store.programs[p.id], pools[p.id], a.seconds, a.seed, a.window) for p in todo]
+    t0, done, improved = time.time(), 0, 0
+    pool = Pool(a.workers) if a.workers > 1 else None
+    results = pool.imap_unordered(_focus_job, jobs) if pool else map(_focus_job, jobs)
+    try:
+        for pid, prog, info in results:
+            done += 1
+            old = len(store.programs[pid])
+            if store.offer(by_id[pid], prog):
+                improved += 1
+                how = ", ".join(f"{h} {x}->{y}" for _, h, x, y in info["improvements"])
+                print(f"  [{done}/{len(todo)}] {pid}: {old} -> {len(prog)}  ({how})  "
+                      f"total={store.total(puzzles):,}", flush=True)
+            else:
+                print(f"  [{done}/{len(todo)}] {pid}: no gain ({info['rounds']} rounds, "
+                      f"bank {info['bank']} values)", flush=True)
+            store.save()
+    except KeyboardInterrupt:
+        print("stopped - saving")
+    finally:
+        if pool:
+            pool.terminate()
+        store.save()
+    print(f"store total {before:,} -> {store.total(puzzles):,} ({improved} improved, "
+          f"{time.time() - t0:.0f}s)")
+    _export(puzzles, store, a.out, a.sample)
+
+
+def _lns_job(args):
+    """Run LNS on one puzzle in a worker process.
+
+    Args:
+        args (tuple): (puzzle, incumbent, seconds, seed, k_max, p_sideways, stall).
+
+    Returns:
+        tuple[str, list[list], dict]: Puzzle id, best program, info.
+    """
+    puzzle, inc, seconds, seed, k_max, p_side, stall = args
+    prog, info = lns(puzzle, inc, time_limit=seconds, seed=seed, k_max=k_max,
+                     p_sideways=p_side, stall=stall)
+    return puzzle.id, prog, info
+
+
+def cmd_lns(a):
+    """`lns`: large neighborhood search with sideways moves on selected puzzles.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, proofs,
+            ids, worst, seconds, workers, seed, k_max, sideways, stall).
+
+    Returns:
+        None
+    """
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    by_id = {p.id: p for p in puzzles}
+    todo = _select(puzzles, store, a)
+    bk = store.backup("lns")
+    if bk:
+        print(f"backup: {bk}")
+    before = store.total(puzzles)
+    hours = len(todo) * a.seconds / max(a.workers, 1) / 3600
+    print(f"ElfCalculator {__version__}: LNS on {len(todo)} puzzles, {a.seconds:.0f}s each, "
+          f"{a.workers} worker(s) - about {hours:.1f} h. Ctrl+C stops safely.")
+    jobs = [(p, store.programs[p.id], a.seconds, a.seed * 100003 + k, a.k_max, a.sideways,
+             a.stall) for k, p in enumerate(todo)]
+    t0, done, improved = time.time(), 0, 0
+    pool = Pool(a.workers) if a.workers > 1 else None
+    results = pool.imap_unordered(_lns_job, jobs) if pool else map(_lns_job, jobs)
+    try:
+        for pid, prog, info in results:
+            done += 1
+            old = len(store.programs[pid])
+            tag = (f"{info['moves']} moves, {info['sideways']} sideways, "
+                   f"{info['kicks']} kicks")
+            if store.offer(by_id[pid], prog):
+                improved += 1
+                print(f"  [{done}/{len(todo)}] {pid}: {old} -> {len(prog)}  ({tag})  "
+                      f"total={store.total(puzzles):,}", flush=True)
+            else:
+                print(f"  [{done}/{len(todo)}] {pid}: no gain ({tag})", flush=True)
+            store.save()
+    except KeyboardInterrupt:
+        print("stopped - saving")
+    finally:
+        if pool:
+            pool.terminate()
+        store.save()
+    print(f"store total {before:,} -> {store.total(puzzles):,} ({improved} improved, "
+          f"{time.time() - t0:.0f}s)")
+    _export(puzzles, store, a.out, a.sample)
+
+
 def main(argv=None):
     """Command-line entry point.
 
@@ -602,6 +958,60 @@ def main(argv=None):
     s = sub.add_parser("stats")
     common(s, out=False)
     s.set_defaults(fn=cmd_stats)
+
+    s = sub.add_parser("gap", help="rank puzzles by excess over their peers")
+    common(s, out=False)
+    s.add_argument("--proofs", default=D_PROOFS)
+    s.add_argument("--report", default=D_GAP, help="CSV report path")
+    s.add_argument("--top", type=int, default=25, help="rows to print")
+    s.set_defaults(fn=cmd_gap)
+
+    s = sub.add_parser("recombine", help="shortest program from many programs' values")
+    common(s)
+    s.add_argument("files", nargs="*", help="submission CSVs / store JSONs (globs allowed)")
+    s.add_argument("--proofs", default=D_PROOFS)
+    s.add_argument("--ids", help="comma-separated puzzle ids")
+    s.add_argument("--worst", type=int, help="only the N worst puzzles of the gap report")
+    s.add_argument("--seconds", type=float, default=60.0, help="solver time per puzzle")
+    s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    s.add_argument("--expand", type=int, default=1, help="rounds of new-helper expansion (0 = off)")
+    s.add_argument("--min-hits", type=int, default=2, help="targets a new helper must serve")
+    s.add_argument("--cap", type=int, default=600, help="new helpers per expansion round")
+    s.set_defaults(fn=cmd_recombine)
+
+    s = sub.add_parser("exact", help="prove small programs optimal or shorten them")
+    common(s)
+    s.add_argument("--proofs", default=D_PROOFS)
+    s.add_argument("--ids", help="comma-separated puzzle ids")
+    s.add_argument("--max-len", type=int, default=20, help="programs up to this length")
+    s.add_argument("--seconds", type=float, default=60.0, help="time per puzzle")
+    s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    s.set_defaults(fn=cmd_exact)
+
+    s = sub.add_parser("focus", help="long multi-method run on the worst puzzles")
+    common(s)
+    s.add_argument("files", nargs="*", help="extra program files for the value bank (globs allowed)")
+    s.add_argument("--proofs", default=D_PROOFS)
+    s.add_argument("--ids", help="comma-separated puzzle ids")
+    s.add_argument("--worst", type=int, default=50, help="N worst puzzles of the gap report")
+    s.add_argument("--seconds", type=float, default=600.0, help="time budget per puzzle")
+    s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    s.add_argument("--seed", type=int, default=1, help="change for new fresh constructions")
+    s.add_argument("--window", type=int, default=8, help="starting reopt window")
+    s.set_defaults(fn=cmd_focus)
+
+    s = sub.add_parser("lns", help="large neighborhood search with sideways moves")
+    common(s)
+    s.add_argument("--proofs", default=D_PROOFS)
+    s.add_argument("--ids", help="comma-separated puzzle ids")
+    s.add_argument("--worst", type=int, default=100, help="N worst puzzles of the gap report")
+    s.add_argument("--seconds", type=float, default=600.0, help="time budget per puzzle")
+    s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    s.add_argument("--seed", type=int, default=1, help="change for a different search path")
+    s.add_argument("--k-max", type=int, default=5, help="largest number of helpers destroyed per move")
+    s.add_argument("--sideways", type=float, default=0.3, help="chance to accept an equal-length move")
+    s.add_argument("--stall", type=int, default=200, help="moves without progress before a kick")
+    s.set_defaults(fn=cmd_lns)
 
     s = sub.add_parser("demo")
     s.add_argument("--n", type=int, default=20)
