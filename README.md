@@ -1,4 +1,4 @@
-# ElfCalculator V1.7.6
+# ElfCalculator V1.7.7
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. One optional package: `scipy` (for `recombine`, and the recombination step of `focus`): `pip install scipy`.
@@ -227,3 +227,4 @@ Rules note (Kaggle Rules C5d, B7, C14): code shared publicly with all participan
 - **V1.7.6** – New `lns` command (elfcalc/lns.py): large neighborhood search with sideways moves and kicks, as described in the competition forum for goodpjw2008's LNS notebook. PyCharm run configuration 13, one new unit test (25 in total).
   - Key detail: programs are deep chains, so removing one early helper makes most later values underivable. The destroy step keeps those values and the repair must make them derivable again; dropping them instead left nothing repairable.
   - Measured: on 8 smaller puzzles of the 124,450 store (41–78 instructions, high gap-report excess), 5 minutes each (23,000–80,000 moves, 300–900 sideways moves, 76–250 kicks): 0 improved. On weaker programs from our own solver, LNS improved where polish, rebuild and reopt had stopped (58 -> 55, 89 -> 87, 60 -> 57, 101 -> 100), so the search works, but the public programs are beyond what it finds in minutes. Large puzzles run at about 9 moves/s (160–270 on small ones).
+- **V1.7.7** – Long runs can now be stopped on Windows. Ctrl+C did nothing there because the main process waited on the worker pool without a timeout; it now polls every half second, and workers ignore Ctrl+C so the main process saves cleanly. A second way to stop any multi-worker command (solve, polish, reopt, recombine, exact, focus, lns): create the file `results\STOP`, for example with `type nul > results\STOP` in another window. The run saves the store, writes the submission and removes the file. All commands now print "stopped - saving" instead of a traceback.

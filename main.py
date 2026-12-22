@@ -19,8 +19,10 @@ Commands (run `python main.py <command> -h` for options):
 """
 import argparse
 import glob
+import multiprocessing as mp
 import os
 import shutil
+import signal
 import sys
 import time
 from collections import defaultdict
@@ -52,6 +54,7 @@ D_STORE = os.path.join(ROOT, "results", "best_programs.json")
 D_OUT = os.path.join(ROOT, "submissions", "submission.csv")
 D_PROOFS = os.path.join(ROOT, "results", "proofs.json")
 D_GAP = os.path.join(ROOT, "results", "gap_report.csv")
+STOP_FILE = os.path.join(ROOT, "results", "STOP")  # create this file to stop a long run
 
 
 # ------------------------------------------------------------------ helpers
@@ -189,8 +192,8 @@ def cmd_solve(a):
     jobs.sort(key=lambda j: -j[1])  # longest first keeps all workers busy
     by_id = {p.id: p for p in puzzles}
     t0, improved, done = time.time(), 0, 0
-    pool = Pool(a.workers) if a.workers > 1 else None
-    results = pool.imap_unordered(_worker, jobs) if pool else map(_worker, jobs)
+    pool = _start_pool(a.workers)
+    results = _results(pool, _worker, jobs)
     try:
         for pid, prog, info in results:
             done += 1
@@ -211,6 +214,8 @@ def cmd_solve(a):
                   f"elapsed {elapsed / 60:.1f}m  ETA {eta / 60:.1f}m", flush=True)
             if done % 25 == 0:
                 store.save()
+    except KeyboardInterrupt:
+        print("stopped - saving")
     finally:
         if pool:
             pool.terminate()
@@ -256,8 +261,8 @@ def cmd_polish(a):
     by_id = {p.id: p for p in puzzles}
     jobs = [(p, store.programs[p.id], a.merge) for p in todo]
     t0, done, improved = time.time(), 0, 0
-    pool = Pool(a.workers) if a.workers > 1 else None
-    results = pool.imap_unordered(_polish_job, jobs, chunksize=4) if pool else map(_polish_job, jobs)
+    pool = _start_pool(a.workers)
+    results = _results(pool, _polish_job, jobs, chunksize=4)
     try:
         for pid, prog in results:
             done += 1
@@ -266,6 +271,8 @@ def cmd_polish(a):
                 improved += 1
                 print(f"  [{done}/{len(todo)}] {pid}: {old} -> {len(prog)}  "
                       f"total={store.total(puzzles):,}", flush=True)
+    except KeyboardInterrupt:
+        print("stopped - saving")
     finally:
         if pool:
             pool.terminate()
@@ -377,8 +384,8 @@ def cmd_reopt(a):
     by_id = {p.id: p for p in puzzles}
     jobs = [(p, store.programs[p.id], a.seconds) for p in todo]
     t0, done, improved = time.time(), 0, 0
-    pool = Pool(a.workers) if a.workers > 1 else None
-    results = pool.imap_unordered(_reopt_job, jobs) if pool else map(_reopt_job, jobs)
+    pool = _start_pool(a.workers)
+    results = _results(pool, _reopt_job, jobs)
     try:
         for pid, prog in results:
             done += 1
@@ -391,6 +398,8 @@ def cmd_reopt(a):
                 store.save()
                 print(f"  ... {done}/{len(todo)} done, total={store.total(puzzles):,}, "
                       f"{time.time() - t0:.0f}s", flush=True)
+    except KeyboardInterrupt:
+        print("stopped - saving")
     finally:
         if pool:
             pool.terminate()
@@ -527,6 +536,65 @@ def cmd_demo(a):
     print(f"demo total={total:,}  trivial lb={lb:,}  {time.time() - t0:.1f}s - all programs validated")
 
 
+
+def _ignore_sigint():
+    """Worker-process initializer: leave Ctrl+C to the main process.
+
+    Returns:
+        None
+    """
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def _start_pool(workers):
+    """Create a worker pool, or None for a single worker.
+
+    Args:
+        workers (int): Number of worker processes.
+
+    Returns:
+        multiprocessing.pool.Pool | None: The pool, or None when workers <= 1.
+    """
+    if workers <= 1:
+        return None
+    return Pool(workers, initializer=_ignore_sigint)
+
+
+def _results(pool, fn, jobs, chunksize=1):
+    """Yield job results, staying responsive to Ctrl+C and to the stop file.
+
+    On Windows, Ctrl+C cannot interrupt a wait on the pool that has no timeout, so
+    results are polled every half second. Creating results/STOP (for example with
+    `type nul > results\\STOP` in another window) stops the run the same way.
+
+    Args:
+        pool (multiprocessing.pool.Pool | None): Pool from _start_pool, or None.
+        fn (callable): Job function.
+        jobs (list): Job arguments.
+        chunksize (int): Jobs sent to a worker at a time.
+
+    Yields:
+        object: Each job's result, in completion order.
+
+    Raises:
+        KeyboardInterrupt: On Ctrl+C or when the stop file appears.
+    """
+    if os.path.exists(STOP_FILE):
+        os.remove(STOP_FILE)                     # stale file from an earlier run
+    it = map(fn, jobs) if pool is None else pool.imap_unordered(fn, jobs, chunksize)
+    while True:
+        if os.path.exists(STOP_FILE):
+            os.remove(STOP_FILE)
+            print("stop file found")
+            raise KeyboardInterrupt
+        try:
+            yield next(it) if pool is None else it.next(timeout=0.5)
+        except mp.TimeoutError:
+            continue
+        except StopIteration:
+            return
+
+
 def _select(puzzles, store, a):
     """Pick the puzzles a command works on: --ids, else --worst N, else all.
 
@@ -641,8 +709,8 @@ def cmd_recombine(a):
             for p in todo]
     t0, done, improved = time.time(), 0, 0
     counts = defaultdict(int)
-    pool = Pool(a.workers) if a.workers > 1 else None
-    results = pool.imap_unordered(_recombine_job, jobs) if pool else map(_recombine_job, jobs)
+    pool = _start_pool(a.workers)
+    results = _results(pool, _recombine_job, jobs)
     try:
         for pid, prog, info in results:
             done += 1
@@ -659,6 +727,8 @@ def cmd_recombine(a):
                 store.save()
                 print(f"  ... {done}/{len(todo)}, total={store.total(puzzles):,}, "
                       f"{time.time() - t0:.0f}s", flush=True)
+    except KeyboardInterrupt:
+        print("stopped - saving")
     finally:
         if pool:
             pool.terminate()
@@ -712,8 +782,8 @@ def cmd_exact(a):
           f"up to {a.seconds}s each")
     jobs = [(p, store.programs[p.id], a.seconds) for p in todo]
     counts = defaultdict(int)
-    pool = Pool(a.workers) if a.workers > 1 else None
-    results = pool.imap_unordered(_exact_job, jobs) if pool else map(_exact_job, jobs)
+    pool = _start_pool(a.workers)
+    results = _results(pool, _exact_job, jobs)
     try:
         for pid, prog, info in results:
             counts[info["status"]] += 1
@@ -727,6 +797,8 @@ def cmd_exact(a):
             elif info["status"] == "budget":
                 print(f"  {pid}: {old}, proved lower bound {info['lower_bound']} "
                       f"(budget used)", flush=True)
+    except KeyboardInterrupt:
+        print("stopped - saving")
     finally:
         if pool:
             pool.terminate()
@@ -774,13 +846,14 @@ def cmd_focus(a):
     before = store.total(puzzles)
     hours = len(todo) * a.seconds / max(a.workers, 1) / 3600
     print(f"ElfCalculator {__version__}: focus on {len(todo)} puzzles, {a.seconds:.0f}s each, "
-          f"{a.workers} worker(s) - about {hours:.1f} h. Ctrl+C stops safely.")
+          f"{a.workers} worker(s) - about {hours:.1f} h.")
+    print("  Stop safely with Ctrl+C, or from another window: type nul > results\\STOP")
     if not HAVE_SCIPY:
         print("  (scipy not installed - recombination step skipped; pip install scipy)")
     jobs = [(p, store.programs[p.id], pools[p.id], a.seconds, a.seed, a.window) for p in todo]
     t0, done, improved = time.time(), 0, 0
-    pool = Pool(a.workers) if a.workers > 1 else None
-    results = pool.imap_unordered(_focus_job, jobs) if pool else map(_focus_job, jobs)
+    pool = _start_pool(a.workers)
+    results = _results(pool, _focus_job, jobs)
     try:
         for pid, prog, info in results:
             done += 1
@@ -840,12 +913,13 @@ def cmd_lns(a):
     before = store.total(puzzles)
     hours = len(todo) * a.seconds / max(a.workers, 1) / 3600
     print(f"ElfCalculator {__version__}: LNS on {len(todo)} puzzles, {a.seconds:.0f}s each, "
-          f"{a.workers} worker(s) - about {hours:.1f} h. Ctrl+C stops safely.")
+          f"{a.workers} worker(s) - about {hours:.1f} h.")
+    print("  Stop safely with Ctrl+C, or from another window: type nul > results\\STOP")
     jobs = [(p, store.programs[p.id], a.seconds, a.seed * 100003 + k, a.k_max, a.sideways,
              a.stall) for k, p in enumerate(todo)]
     t0, done, improved = time.time(), 0, 0
-    pool = Pool(a.workers) if a.workers > 1 else None
-    results = pool.imap_unordered(_lns_job, jobs) if pool else map(_lns_job, jobs)
+    pool = _start_pool(a.workers)
+    results = _results(pool, _lns_job, jobs)
     try:
         for pid, prog, info in results:
             done += 1
