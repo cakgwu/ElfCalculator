@@ -1,4 +1,4 @@
-# ElfCalculator V1.7.8
+# ElfCalculator V1.7.9
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. One optional package: `scipy` (for `recombine`, and the recombination step of `focus`): `pip install scipy`.
@@ -43,6 +43,7 @@ The run configurations appear in the PyCharm toolbar:
 | 11 Exact (small puzzles) | `python main.py exact --max-len 20 --seconds 60` |
 | 12 Focus worst 50 | `python main.py focus "pub/**/*.csv" --worst 50 --seconds 600` |
 | 13 LNS worst 100 | `python main.py lns --worst 100 --seconds 600` |
+| 14 Swap sweep (all puzzles) | `python main.py swap` |
 
 ## 3. Workflow
 
@@ -59,7 +60,8 @@ The run configurations appear in the PyCharm toolbar:
 10. **Exact.** `exact` runs an exact search on programs up to `--max-len` instructions. Targets are produced as soon as they are one step away, and only helper values branch (iterative deepening on the helper count; the last helper is generated backward from the targets). It proves programs optimal or shortens them; when the time budget runs out it reports a proven lower bound. Proofs go to `results/proofs.json` and the gap report ranks proven puzzles last.
 11. **Focus.** `focus "pub/**/*.csv" --worst 50 --seconds 600` spends a large budget on each of the worst puzzles. Every round: a fresh construction with a new seed (its values join the puzzle's value bank even if it is longer), recombination over the bank plus new helpers, then `reopt` with a window that grows by round. Saves after every puzzle; Ctrl+C stops safely. Meant for overnight runs.
 12. **LNS.** `lns --worst 100 --seconds 600` runs a large neighborhood search with sideways moves. A move removes k nearby helper values (k = 1 is a one-helper swap), keeps the later values, and adds as few new helpers as possible so everything is derivable again (one helper exhaustively, two by sampling). Shorter results are always kept, equal-length ones with probability `--sideways` (0.3), and after `--stall` moves without progress a kick inserts shared helpers (each serving two or more targets) so the search can leave a local optimum. Every state must fit in 48 registers. The other tools accept only strictly shorter programs and stop at the first local optimum; LNS walks across plateaus. Change `--seed` for a different search path.
-13. **Practice data.** `solve --puzzles data/practice_puzzles.csv --store results/practice.json --out submissions/practice.csv`, then `stats` with the same paths. Reports instructions vs. `lower_bound` by family and tier.
+13. **Swap.** `swap` tries every two-for-one helper swap: for each pair of helper values it removes both, collects every later value that can no longer be built, and searches all candidates for one new value that makes them buildable again. A hit shortens the program by one and the sweep restarts on the shorter program. A derivation table (every value one instruction from the program's values, with its operands) is built once per program, so each candidate check is a lookup. A sweep that finishes with no hit proves that no two-for-one swap exists and is recorded in `results/proofs.json`; reruns skip those puzzles unless `--redo` is given. Puzzles are processed most overhead (length − lower bound) first. About 15 s for a 100-instruction program and 1.5 min for 185 instructions.
+14. **Practice data.** `solve --puzzles data/practice_puzzles.csv --store results/practice.json --out submissions/practice.csv`, then `stats` with the same paths. Reports instructions vs. `lower_bound` by family and tier.
 
 The store `results/best_programs.json` only ever accepts a program that is valid **and** shorter. Runs are safe to interrupt. Progress is saved every 25 puzzles and on exit.
 
@@ -93,7 +95,7 @@ Each builder grows a shared value pool on a 48-register machine:
 ## 5. Project layout
 
 ```
-main.py              CLI (solve / validate / merge / export / stats / gap / recombine / exact / focus / lns / demo)
+main.py              CLI (solve / validate / merge / export / stats / gap / recombine / exact / focus / lns / swap / demo)
 elfcalc/puzzle.py    Puzzle model, CSV loading
 elfcalc/validator.py Exact replay validator (official rules)
 elfcalc/submission.py Submission IO, scoring, BestStore
@@ -107,6 +109,7 @@ elfcalc/recombine.py Value pools from many programs, helper expansion, MILP reco
 elfcalc/exact.py     Exact search on helper counts (optimality proofs, lower bounds)
 elfcalc/focus.py     Long multi-method run on one puzzle (fresh build, recombine, reopt)
 elfcalc/lns.py       Large neighborhood search with sideways moves and kicks
+elfcalc/swap.py      Exhaustive two-for-one helper swaps with a reusable derivation table
 elfcalc/factor.py    Prime factorization (Miller-Rabin, Pollard rho)
 elfcalc/generator.py Synthetic puzzles for testing without data
 tests/               unittest suite
@@ -256,3 +259,5 @@ The hidden-atom pattern described in the forum (targets m·a·b + e built on a f
   - Measured: on 8 smaller puzzles of the 124,450 store (41–78 instructions, high gap-report excess), 5 minutes each (23,000–80,000 moves, 300–900 sideways moves, 76–250 kicks): 0 improved. On weaker programs from our own solver, LNS improved where polish, rebuild and reopt had stopped (58 -> 55, 89 -> 87, 60 -> 57, 101 -> 100), so the search works, but the public programs are beyond what it finds in minutes. Large puzzles run at about 9 moves/s (160–270 on small ones).
 - **V1.7.7** – Long runs can now be stopped on Windows. Ctrl+C did nothing there because the main process waited on the worker pool without a timeout; it now polls every half second, and workers ignore Ctrl+C so the main process saves cleanly. A second way to stop any multi-worker command (solve, polish, reopt, recombine, exact, focus, lns): create the file `results\STOP`, for example with `type nul > results\STOP` in another window. The run saves the store, writes the submission and removes the file. All commands now print "stopped - saving" instead of a traceback.
 - **V1.7.8** – Documentation only (no code change): new section 8, Research notes, with the December search results, the long/short family analysis and the conclusion. Version history is now section 9.
+- **V1.7.9** – New `swap` command (elfcalc/swap.py): exhaustive two-for-one helper swaps, with a derivation table built once per program and completed sweeps recorded in `results/proofs.json` so reruns skip them. PyCharm run configuration 14, one new unit test (26 in total). Stop messages now say "create the file results\STOP", which works from Command Prompt (`type nul > results\STOP`) and PowerShell (`New-Item results\STOP`).
+  - Measured: on weaker programs from our own solver, `swap` found improvements that polish, rebuild and reopt had missed (60 -> 58, 89 -> 88). On the 124,450 store, complete sweeps of scored_0496 (2,775 pairs, 14 s), scored_0692 (11,781 pairs, 96 s), scored_0183 (27,028 pairs, 280 s) and scored_0218 (26,335 pairs, 332 s) found no swap.

@@ -16,6 +16,7 @@ from elfcalc.exact import exact  # noqa: E402
 from elfcalc.factor import factorize, is_prime  # noqa: E402
 from elfcalc.gapreport import gap_rows, load_proofs, save_proof, worst_ids  # noqa: E402
 from elfcalc.lns import lns  # noqa: E402
+from elfcalc.swap import swap_sweep  # noqa: E402
 from elfcalc.generator import make_puzzles  # noqa: E402
 from elfcalc.optimize import prune, solve_puzzle  # noqa: E402
 from elfcalc.puzzle import Puzzle, load_puzzles, save_puzzles  # noqa: E402
@@ -281,6 +282,15 @@ class TestV175(unittest.TestCase):
         self.assertTrue(validate_program(self.p, prog).ok)
         self.assertEqual(info["start"], 4)
         self.assertEqual(info["end"], 3)
+
+    def test_swap_two_for_one(self):
+        """Two helpers (4 and 6) are replaced by one (5): 10 = 5 * 2, 15 = 5 * 3."""
+        p = P([2, 3], [10, 15])
+        bad = lower(p, [4, 6, 10, 9, 15])
+        prog, info = swap_sweep(p, bad, time_limit=10)
+        self.assertLess(len(prog), len(bad))
+        self.assertTrue(validate_program(p, prog).ok)
+        self.assertTrue(info["complete"])
 
     def test_build_pools_skips_invalid(self):
         """Invalid programs add no values; the shortest valid program is kept."""

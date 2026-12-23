@@ -15,6 +15,7 @@ Commands (run `python main.py <command> -h` for options):
   exact     exact search: prove small programs optimal or shorten them
   focus     long multi-method run on the worst puzzles from the gap report
   lns       large neighborhood search with sideways moves (walks across plateaus)
+  swap      exhaustive two-for-one helper swaps (proves when none is left)
   demo      solve synthetic puzzles - no Kaggle data needed
 """
 import argparse
@@ -44,6 +45,7 @@ from elfcalc.rewrite import polish, rebuild, reopt
 from elfcalc.structure import find_factor_hubs
 from elfcalc.submission import (BestStore, load_submission, score_submission,
                                 write_submission)
+from elfcalc.swap import swap_sweep
 
 # Default paths, relative to the project folder.
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -565,7 +567,8 @@ def _results(pool, fn, jobs, chunksize=1):
 
     On Windows, Ctrl+C cannot interrupt a wait on the pool that has no timeout, so
     results are polled every half second. Creating results/STOP (for example with
-    `type nul > results\\STOP` in another window) stops the run the same way.
+    `type nul > results\\STOP` in Command Prompt or `New-Item results\\STOP` in
+    PowerShell, from another window) stops the run the same way.
 
     Args:
         pool (multiprocessing.pool.Pool | None): Pool from _start_pool, or None.
@@ -847,7 +850,7 @@ def cmd_focus(a):
     hours = len(todo) * a.seconds / max(a.workers, 1) / 3600
     print(f"ElfCalculator {__version__}: focus on {len(todo)} puzzles, {a.seconds:.0f}s each, "
           f"{a.workers} worker(s) - about {hours:.1f} h.")
-    print("  Stop safely with Ctrl+C, or from another window: type nul > results\\STOP")
+    print("  Stop safely with Ctrl+C, or create the file results\\STOP from another window")
     if not HAVE_SCIPY:
         print("  (scipy not installed - recombination step skipped; pip install scipy)")
     jobs = [(p, store.programs[p.id], pools[p.id], a.seconds, a.seed, a.window) for p in todo]
@@ -914,7 +917,7 @@ def cmd_lns(a):
     hours = len(todo) * a.seconds / max(a.workers, 1) / 3600
     print(f"ElfCalculator {__version__}: LNS on {len(todo)} puzzles, {a.seconds:.0f}s each, "
           f"{a.workers} worker(s) - about {hours:.1f} h.")
-    print("  Stop safely with Ctrl+C, or from another window: type nul > results\\STOP")
+    print("  Stop safely with Ctrl+C, or create the file results\\STOP from another window")
     jobs = [(p, store.programs[p.id], a.seconds, a.seed * 100003 + k, a.k_max, a.sideways,
              a.stall) for k, p in enumerate(todo)]
     t0, done, improved = time.time(), 0, 0
@@ -941,6 +944,93 @@ def cmd_lns(a):
         store.save()
     print(f"store total {before:,} -> {store.total(puzzles):,} ({improved} improved, "
           f"{time.time() - t0:.0f}s)")
+    _export(puzzles, store, a.out, a.sample)
+
+
+def _swap_job(args):
+    """Run the two-for-one swap sweep on one puzzle in a worker process.
+
+    Args:
+        args (tuple): (puzzle, incumbent, seconds).
+
+    Returns:
+        tuple[str, list[list], dict]: Puzzle id, best program, info.
+    """
+    puzzle, inc, seconds = args
+    prog, info = swap_sweep(puzzle, inc, time_limit=seconds)
+    return puzzle.id, prog, info
+
+
+def cmd_swap(a):
+    """`swap`: exhaustive two-for-one helper swaps on selected puzzles.
+
+    Puzzles already swept to the end at their current length (recorded in the
+    proofs file) are skipped, so a rerun only does new work.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, proofs,
+            ids, worst, seconds, workers, redo).
+
+    Returns:
+        None
+    """
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    by_id = {p.id: p for p in puzzles}
+    proofs = load_proofs(a.proofs)
+    if a.ids:
+        want = set(a.ids.split(","))
+        todo = [p for p in puzzles if p.id in want and p.id in store.programs]
+    else:
+        have = [p for p in puzzles if p.id in store.programs]
+        todo = sorted(have, key=lambda p: -(len(store.programs[p.id]) - p.trivial_lower_bound))
+        todo = todo[:a.worst]
+    if not a.redo:
+        skip = [p for p in todo
+                if proofs.get(p.id, {}).get("swap", {}).get("length") == len(store.programs[p.id])]
+        todo = [p for p in todo if p not in skip]
+        if skip:
+            print(f"skipping {len(skip)} puzzles already swept at their current length "
+                  f"(--redo to sweep again)")
+    if not todo:
+        print("nothing to sweep")
+        return
+    bk = store.backup("swap")
+    if bk:
+        print(f"backup: {bk}")
+    before = store.total(puzzles)
+    print(f"ElfCalculator {__version__}: two-for-one swap sweep on {len(todo)} puzzles "
+          f"(most overhead first), up to {a.seconds:.0f}s each, {a.workers} worker(s).")
+    print("  Stop safely with Ctrl+C, or create the file results\\STOP from another window")
+    jobs = [(p, store.programs[p.id], a.seconds) for p in todo]
+    t0, done, improved, complete = time.time(), 0, 0, 0
+    pool = _start_pool(a.workers)
+    results = _results(pool, _swap_job, jobs)
+    try:
+        for pid, prog, info in results:
+            done += 1
+            old = len(store.programs[pid])
+            tag = (f"{info['pairs_checked']:,} pairs, {info['seconds']:.0f}s"
+                   + ("" if info["complete"] else ", not finished"))
+            if store.offer(by_id[pid], prog):
+                improved += 1
+                print(f"  [{done}/{len(todo)}] {pid}: {old} -> {len(prog)}  ({tag})  "
+                      f"total={store.total(puzzles):,}", flush=True)
+            else:
+                print(f"  [{done}/{len(todo)}] {pid}: no swap ({tag})", flush=True)
+            if info["complete"]:
+                complete += 1
+                save_proof(a.proofs, pid, len(prog), "swap",
+                           f"no two-for-one swap; {info['pairs_total']} pairs")
+            store.save()
+    except KeyboardInterrupt:
+        print("stopped - saving")
+    finally:
+        if pool:
+            pool.terminate()
+        store.save()
+    print(f"store total {before:,} -> {store.total(puzzles):,} ({improved} improved, "
+          f"{complete} swept to the end, {time.time() - t0:.0f}s)")
     _export(puzzles, store, a.out, a.sample)
 
 
@@ -1086,6 +1176,17 @@ def main(argv=None):
     s.add_argument("--sideways", type=float, default=0.3, help="chance to accept an equal-length move")
     s.add_argument("--stall", type=int, default=200, help="moves without progress before a kick")
     s.set_defaults(fn=cmd_lns)
+
+    s = sub.add_parser("swap", help="exhaustive two-for-one helper swaps")
+    common(s)
+    s.add_argument("--proofs", default=D_PROOFS)
+    s.add_argument("--ids", help="comma-separated puzzle ids")
+    s.add_argument("--worst", type=int, default=1000,
+                   help="N puzzles with the most overhead (length - lower bound)")
+    s.add_argument("--seconds", type=float, default=900.0, help="time limit per puzzle")
+    s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    s.add_argument("--redo", action="store_true", help="sweep puzzles already swept again")
+    s.set_defaults(fn=cmd_swap)
 
     s = sub.add_parser("demo")
     s.add_argument("--n", type=int, default=20)
