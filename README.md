@@ -1,4 +1,4 @@
-# ElfCalculator V1.7.7
+# ElfCalculator V1.7.8
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. One optional package: `scipy` (for `recombine`, and the recombination step of `focus`): `pip install scipy`.
@@ -199,7 +199,34 @@ Score history from merging:
 
 Rules note (Kaggle Rules C5d, B7, C14): code shared publicly with all participants may be used, so merged programs are fine for leaderboard ranking. A prize claim needs code that generates the winning submission and a warranty that the submission is the participant's own original work. A merged public submission alone would not satisfy that.
 
-## 8. Version history
+## 8. Research notes (December 2026)
+
+Where the score stands and why it does not move. All figures are for the 124,450 store (public frontier on 2026-12-15).
+
+**Search results on the public programs (all 0 improved):**
+
+| Date | Run | Result |
+|---|---|---|
+| 2026-12-16 | `recombine` over 21 public CSVs, 60 s per puzzle | 999 of 1,000 proved (no shorter program inside the combined value pool), 1 timeout |
+| 2026-12-21 | `focus` on the gap report's worst puzzles, 13,521 s | 0 improved |
+| 2026-12-22 | `lns --worst 100 --seconds 600 --workers 10`, 6,001 s | 0 improved; about 1 million moves, thousands of sideways moves, hundreds of kicks |
+| 2026-12-22 | Exhaustive re-synthesis of every target's private chain (0, 1 or 2 new helpers, rest of the program fixed) on the 62 long puzzles below | No shorter chain for any target |
+
+**Two families behind the same shape.** Puzzles with 28–32 targets of about 14 digits split into two groups with almost nothing in between: 65 puzzles at about 110 instructions and 62 at about 170. The structure tests below place them in two of the practice data's labeled families:
+
+| | Near-twin targets (differ by <= 10,000) | Shared factor >= 10,000 | Ratios close to a fraction (continued-fraction test) | Matches practice family |
+|---|---|---|---|---|
+| Short group (~110) | 19% | 5% | 310 of 8,571 pairs | shared |
+| Long group (~170) | 4% | 3% | 199 of 8,782 pairs | mixed |
+| Random 9–15 digit numbers | - | - | 144 of 8,700 pairs | (independent: 0%, 0%) |
+
+The hidden-atom pattern described in the forum (targets m·a·b + e built on a few hidden numbers) is strong in the practice "multiplicative" family (85% of pairs pass the fraction test) but nearly absent from the long group. Its targets are close to random, so there is no hidden base to decode.
+
+**How public programs build the long group.** About 95 shared helper values per puzzle (each serving two or more targets), then 1.4 private helpers per target on average (distribution 0: 752, 1: 367, 2: 261, 3: 236, 4: 188, 5: 55, 6: 1 targets). The short group uses about 54 shared helpers and 0.9 private helpers per target. Every private chain is already the shortest possible given the rest of the program (last row of the first table).
+
+**Conclusion.** The public programs are optimized at every level these tools can test: single targets, windows, neighborhoods with sideways moves, and recombination across 21 independent programs. The remaining path to the leaders (121,898 on 2026-12-12) is a better shared basis designed from scratch, a global optimization over near-random targets that top teams report spending 1,000+ CPU hours on. Our own constructor builds programs about 57% longer than the public ones on these puzzles, so the gap is too large to close with this project. Further gains are expected only from merging newer public notebooks.
+
+## 9. Version history
 
 - **V1.0** – Initial release. Validator, best store, portfolio builder (quick hits, two-step, backward beam with multiply/double/square/divisor moves, gcd and digit-kit seeds), pruning, CLI, PyCharm run configurations, tests.
 - **V1.1** – Windows fix: store save retries when Defender/PyCharm briefly locks `best_programs.json` (WinError 5/32), then falls back to a direct write. `results/`, `submissions/`, `data/` created automatically. `validate` explains a missing submission file.
@@ -228,3 +255,4 @@ Rules note (Kaggle Rules C5d, B7, C14): code shared publicly with all participan
   - Key detail: programs are deep chains, so removing one early helper makes most later values underivable. The destroy step keeps those values and the repair must make them derivable again; dropping them instead left nothing repairable.
   - Measured: on 8 smaller puzzles of the 124,450 store (41–78 instructions, high gap-report excess), 5 minutes each (23,000–80,000 moves, 300–900 sideways moves, 76–250 kicks): 0 improved. On weaker programs from our own solver, LNS improved where polish, rebuild and reopt had stopped (58 -> 55, 89 -> 87, 60 -> 57, 101 -> 100), so the search works, but the public programs are beyond what it finds in minutes. Large puzzles run at about 9 moves/s (160–270 on small ones).
 - **V1.7.7** – Long runs can now be stopped on Windows. Ctrl+C did nothing there because the main process waited on the worker pool without a timeout; it now polls every half second, and workers ignore Ctrl+C so the main process saves cleanly. A second way to stop any multi-worker command (solve, polish, reopt, recombine, exact, focus, lns): create the file `results\STOP`, for example with `type nul > results\STOP` in another window. The run saves the store, writes the submission and removes the file. All commands now print "stopped - saving" instead of a traceback.
+- **V1.7.8** – Documentation only (no code change): new section 8, Research notes, with the December search results, the long/short family analysis and the conclusion. Version history is now section 9.

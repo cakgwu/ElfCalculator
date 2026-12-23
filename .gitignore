@@ -6,4 +6,4 @@ __pycache__/
 *.pyc
 .idea/workspace.xml
 .venv/
-/pub
+pub/
