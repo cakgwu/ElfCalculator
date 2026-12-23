@@ -950,14 +950,30 @@ def cmd_lns(a):
 def _swap_job(args):
     """Run the two-for-one swap sweep on one puzzle in a worker process.
 
+    Progress lines are printed by the worker itself, so they appear while a
+    puzzle is still being swept.
+
     Args:
-        args (tuple): (puzzle, incumbent, seconds).
+        args (tuple): (puzzle, incumbent, seconds, progress interval in seconds; 0 = off).
 
     Returns:
         tuple[str, list[list], dict]: Puzzle id, best program, info.
     """
-    puzzle, inc, seconds = args
-    prog, info = swap_sweep(puzzle, inc, time_limit=seconds)
+    puzzle, inc, seconds, every = args
+
+    def say(msg):
+        """Print a progress line from the worker.
+
+        Args:
+            msg (str): Message.
+
+        Returns:
+            None
+        """
+        print(f"    ... {msg}", flush=True)
+
+    prog, info = swap_sweep(puzzle, inc, time_limit=seconds, log=say,
+                            progress=say if every > 0 else None, every=every or 30.0)
     return puzzle.id, prog, info
 
 
@@ -969,7 +985,7 @@ def cmd_swap(a):
 
     Args:
         a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, proofs,
-            ids, worst, seconds, workers, redo).
+            ids, worst, seconds, workers, redo, progress).
 
     Returns:
         None
@@ -1002,7 +1018,7 @@ def cmd_swap(a):
     print(f"ElfCalculator {__version__}: two-for-one swap sweep on {len(todo)} puzzles "
           f"(most overhead first), up to {a.seconds:.0f}s each, {a.workers} worker(s).")
     print("  Stop safely with Ctrl+C, or create the file results\\STOP from another window")
-    jobs = [(p, store.programs[p.id], a.seconds) for p in todo]
+    jobs = [(p, store.programs[p.id], a.seconds, a.progress) for p in todo]
     t0, done, improved, complete = time.time(), 0, 0, 0
     pool = _start_pool(a.workers)
     results = _results(pool, _swap_job, jobs)
@@ -1186,6 +1202,8 @@ def main(argv=None):
     s.add_argument("--seconds", type=float, default=900.0, help="time limit per puzzle")
     s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     s.add_argument("--redo", action="store_true", help="sweep puzzles already swept again")
+    s.add_argument("--progress", type=float, default=30.0,
+                   help="seconds between progress lines per worker (0 = only results)")
     s.set_defaults(fn=cmd_swap)
 
     s = sub.add_parser("demo")

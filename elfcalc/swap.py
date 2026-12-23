@@ -94,7 +94,7 @@ def _buildable(y, S, table):
     return False
 
 
-def swap_sweep(puzzle, program, time_limit=600.0, log=None):
+def swap_sweep(puzzle, program, time_limit=600.0, log=None, progress=None, every=30.0):
     """Apply two-for-one swaps until none is left (or time runs out).
 
     Every improvement restarts the sweep on the shorter program, because the
@@ -105,6 +105,9 @@ def swap_sweep(puzzle, program, time_limit=600.0, log=None):
         program (list[list]): A valid program.
         time_limit (float): Seconds to spend.
         log (callable | None): Called with a message on every improvement.
+        progress (callable | None): Called with a status message when a sweep
+            starts and every `every` seconds while it runs.
+        every (float): Seconds between progress messages.
 
     Returns:
         tuple[list[list], dict]: (best valid program, info with keys start, end,
@@ -130,9 +133,18 @@ def swap_sweep(puzzle, program, time_limit=600.0, log=None):
         pairs = list(combinations(helpers, 2))
         info["pairs_total"] = len(pairs)
         done = 0
+        if progress:
+            progress(f"{puzzle.id}: sweeping {len(best)} instructions, {len(pairs):,} pairs")
+        next_report = time.time() + every
         for i, j in pairs:
-            if (done & 63) == 0 and time.time() > t_end:
-                break
+            if (done & 63) == 0:
+                now = time.time()
+                if now > t_end:
+                    break
+                if progress and now >= next_report:
+                    progress(f"{puzzle.id}: {done:,}/{len(pairs):,} pairs "
+                             f"({100 * done // max(len(pairs), 1)}%), {now - t0:.0f}s")
+                    next_report = now + every
             done += 1
             info["pairs_checked"] += 1
             prefix = cur[:i]
