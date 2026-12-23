@@ -1,4 +1,4 @@
-# ElfCalculator V1.7.10
+# ElfCalculator V1.7.11
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
 Pure Python 3.10+ standard library. One optional package: `scipy` (for `recombine`, and the recombination step of `focus`): `pip install scipy`.
@@ -262,3 +262,4 @@ The hidden-atom pattern described in the forum (targets m·a·b + e built on a f
 - **V1.7.9** – New `swap` command (elfcalc/swap.py): exhaustive two-for-one helper swaps, with a derivation table built once per program and completed sweeps recorded in `results/proofs.json` so reruns skip them. PyCharm run configuration 14, one new unit test (26 in total). Stop messages now say "create the file results\STOP", which works from Command Prompt (`type nul > results\STOP`) and PowerShell (`New-Item results\STOP`).
   - Measured: on weaker programs from our own solver, `swap` found improvements that polish, rebuild and reopt had missed (60 -> 58, 89 -> 88). On the 124,450 store, complete sweeps of scored_0496 (2,775 pairs, 14 s), scored_0692 (11,781 pairs, 96 s), scored_0183 (27,028 pairs, 280 s) and scored_0218 (26,335 pairs, 332 s) found no swap.
 - **V1.7.10** – `swap` prints progress while it runs: each worker reports when it starts a puzzle (instructions and pairs) and every `--progress` seconds (default 30) how many pairs it has tried, plus any swap it finds. Before, a line appeared only when a whole puzzle finished, which can take several minutes.
+- **V1.7.11** – Braille spinner (⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏) on every long wait (elfcalc/spinner.py): all multi-worker commands (solve, polish, reopt, recombine, exact, focus, lns, swap) show the command, jobs done and elapsed time while they wait; reading program files (recombine, focus), merge, validate and gap show it too. Result and progress lines print cleanly above it. It appears only on an interactive console (not when output goes to a file, or on Kaggle), falls back to | / - \ if the console cannot show braille, and is turned off with the environment variable ELF_NO_SPINNER=1. One new unit test (27 in total).

@@ -42,6 +42,7 @@ from elfcalc.optimize import solve_puzzle
 from elfcalc.puzzle import load_puzzles
 from elfcalc.recombine import HAVE_SCIPY, build_pools, expand_pool, recombine
 from elfcalc.rewrite import polish, rebuild, reopt
+from elfcalc.spinner import Spinner, clear_line
 from elfcalc.structure import find_factor_hubs
 from elfcalc.submission import (BestStore, load_submission, score_submission,
                                 write_submission)
@@ -426,8 +427,9 @@ def cmd_validate(a):
         sys.exit(f"submission not found: {a.submission}\n"
                  f"Run 'solve' (or 'export') first - it writes this file.")
     puzzles = load_puzzles(a.puzzles)
-    programs = load_submission(a.submission)
-    total, errors = score_submission(puzzles, programs)
+    with Spinner("validate"):
+        programs = load_submission(a.submission)
+        total, errors = score_submission(puzzles, programs)
     if errors:
         print(f"INVALID - Kaggle would reject this file. {len(errors)} problem(s):")
         for pid, msg in errors[:20]:
@@ -456,21 +458,23 @@ def cmd_merge(a):
     if bk:
         print(f"backup: {bk}")
     before = store.total(puzzles)
-    for path in a.files:
-        n = 0
-        if not os.path.exists(path):
-            print(f"{path}: NOT FOUND - skipped")
-            continue
-        try:
-            sub = load_submission(path)
-        except (ValueError, OSError) as e:
-            print(f"{path}: cannot read ({e}) - skipped")
-            continue
-        for pid, prog in sub.items():
-            if pid in by_id and store.offer(by_id[pid], prog):
-                n += 1
-        print(f"{path}: {n} improvements")
-    store.save()
+    with Spinner("merge") as spin:
+        for k, path in enumerate(a.files, 1):
+            spin.status(f"file {k}/{len(a.files)}")
+            n = 0
+            if not os.path.exists(path):
+                spin.write(f"{path}: NOT FOUND - skipped")
+                continue
+            try:
+                sub = load_submission(path)
+            except (ValueError, OSError) as e:
+                spin.write(f"{path}: cannot read ({e}) - skipped")
+                continue
+            for pid, prog in sub.items():
+                if pid in by_id and store.offer(by_id[pid], prog):
+                    n += 1
+            spin.write(f"{path}: {n} improvements")
+        store.save()
     print(f"store total {before:,} -> {store.total(puzzles):,}")
     _export(puzzles, store, a.out, a.sample)
 
@@ -565,6 +569,9 @@ def _start_pool(workers):
 def _results(pool, fn, jobs, chunksize=1):
     """Yield job results, staying responsive to Ctrl+C and to the stop file.
 
+    While waiting, a braille spinner shows the command, how many jobs are done
+    and the elapsed time (on an interactive console only; see elfcalc/spinner.py).
+
     On Windows, Ctrl+C cannot interrupt a wait on the pool that has no timeout, so
     results are polled every half second. Creating results/STOP (for example with
     `type nul > results\\STOP` in Command Prompt or `New-Item results\\STOP` in
@@ -585,17 +592,30 @@ def _results(pool, fn, jobs, chunksize=1):
     if os.path.exists(STOP_FILE):
         os.remove(STOP_FILE)                     # stale file from an earlier run
     it = map(fn, jobs) if pool is None else pool.imap_unordered(fn, jobs, chunksize)
-    while True:
-        if os.path.exists(STOP_FILE):
-            os.remove(STOP_FILE)
-            print("stop file found")
-            raise KeyboardInterrupt
-        try:
-            yield next(it) if pool is None else it.next(timeout=0.5)
-        except mp.TimeoutError:
-            continue
-        except StopIteration:
-            return
+    total, done = len(jobs), 0
+    label = fn.__name__.strip("_").replace("_job", "").replace("worker", "solve")
+    spin = Spinner(label)
+    spin.status(f"0/{total} done")
+    spin.start()
+    try:
+        while True:
+            if os.path.exists(STOP_FILE):
+                os.remove(STOP_FILE)
+                spin.write("stop file found")
+                raise KeyboardInterrupt
+            try:
+                result = next(it) if pool is None else it.next(timeout=0.5)
+            except mp.TimeoutError:
+                continue
+            except StopIteration:
+                return
+            done += 1
+            spin.pause()                         # the caller prints this result
+            yield result
+            spin.status(f"{done}/{total} done")
+            spin.resume()
+    finally:
+        spin.stop()
 
 
 def _select(puzzles, store, a):
@@ -648,8 +668,9 @@ def cmd_gap(a):
     """
     puzzles = load_puzzles(a.puzzles)
     store = BestStore(a.store)
-    rows = gap_rows(puzzles, store.programs, load_proofs(a.proofs))
-    write_gap_csv(a.report, rows)
+    with Spinner("gap report"):
+        rows = gap_rows(puzzles, store.programs, load_proofs(a.proofs))
+        write_gap_csv(a.report, rows)
     opt = sum(1 for r in rows if r["optimal"] == "yes")
     pos = sum(r["excess"] for r in rows if r["excess"] > 0 and r["optimal"] != "yes")
     print(f"ElfCalculator {__version__}: {len(rows)} programs, total={store.total(puzzles):,}, "
@@ -696,7 +717,8 @@ def cmd_recombine(a):
     puzzles = load_puzzles(a.puzzles)
     store = BestStore(a.store)
     files = _expand_files(a.files)
-    pools, best = build_pools(puzzles, files)
+    with Spinner(f"reading {len(files)} program files") as spin:
+        pools, best = build_pools(puzzles, files, log=spin.write)
     by_id = {p.id: p for p in puzzles}
     bk = store.backup("recombine")
     if bk:
@@ -839,7 +861,11 @@ def cmd_focus(a):
     store = BestStore(a.store)
     by_id = {p.id: p for p in puzzles}
     files = _expand_files(a.files) if a.files else []
-    pools, best = build_pools(puzzles, files) if files else ({p.id: set() for p in puzzles}, {})
+    if files:
+        with Spinner(f"reading {len(files)} program files") as spin:
+            pools, best = build_pools(puzzles, files, log=spin.write)
+    else:
+        pools, best = {p.id: set() for p in puzzles}, {}
     for pid, prog in best.items():
         store.offer(by_id[pid], prog)
     todo = _select(puzzles, store, a)
@@ -970,7 +996,7 @@ def _swap_job(args):
         Returns:
             None
         """
-        print(f"    ... {msg}", flush=True)
+        print(f"{clear_line()}    ... {msg}", flush=True)
 
     prog, info = swap_sweep(puzzle, inc, time_limit=seconds, log=say,
                             progress=say if every > 0 else None, every=every or 30.0)

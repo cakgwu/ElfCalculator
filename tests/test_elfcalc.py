@@ -2,10 +2,12 @@
 
 Run from the project folder:  python -m unittest discover -s tests -v
 """
+import io
 import os
 import random
 import sys
 import tempfile
+import time
 import unittest
 from math import prod
 
@@ -16,6 +18,7 @@ from elfcalc.exact import exact  # noqa: E402
 from elfcalc.factor import factorize, is_prime  # noqa: E402
 from elfcalc.gapreport import gap_rows, load_proofs, save_proof, worst_ids  # noqa: E402
 from elfcalc.lns import lns  # noqa: E402
+from elfcalc.spinner import Spinner, clear_line  # noqa: E402
 from elfcalc.swap import swap_sweep  # noqa: E402
 from elfcalc.generator import make_puzzles  # noqa: E402
 from elfcalc.optimize import prune, solve_puzzle  # noqa: E402
@@ -291,6 +294,17 @@ class TestV175(unittest.TestCase):
         self.assertLess(len(prog), len(bad))
         self.assertTrue(validate_program(p, prog).ok)
         self.assertTrue(info["complete"])
+
+    def test_spinner_quiet_without_console(self):
+        """Off a console the spinner draws nothing and write() prints plain lines."""
+        out = io.StringIO()
+        with Spinner("test", stream=out, interval=0.01) as sp:
+            sp.status("1/2 done")
+            time.sleep(0.05)
+            sp.write("hello")
+        self.assertFalse(sp.enabled)
+        self.assertEqual(out.getvalue(), "hello\n")
+        self.assertEqual(clear_line(out), "")
 
     def test_build_pools_skips_invalid(self):
         """Invalid programs add no values; the shortest valid program is kept."""
