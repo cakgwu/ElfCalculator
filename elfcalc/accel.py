@@ -1,4 +1,4 @@
-"""GPU-batched two-for-one swap sweep (`swap --gpu`).
+"""Batched swap sweeps: `swap --gpu` (two-for-one) and `swap3` (three-for-two).
 
 The default `swap` (elfcalc/swap.py) handles one helper pair, and then one
 replacement candidate, at a time in Python. Most of its time goes into checking,
@@ -54,16 +54,23 @@ except ImportError:  # pragma: no cover - depends on the user's environment
 _BACKEND = None   # (xp, name), one per process (each worker has its own CUDA context)
 
 
-def get_backend():
-    """The array backend for --gpu in this process.
+def get_backend(gpu=True):
+    """The array backend for this process.
+
+    Args:
+        gpu (bool): True for CuPy on the GPU (--gpu); False for NumPy on the CPU.
 
     Returns:
         tuple[module, str]: (cupy or numpy, description such as the GPU model).
 
     Raises:
-        RuntimeError: CuPy or a CUDA GPU is not available.
+        RuntimeError: The requested backend is not available.
     """
     global _BACKEND
+    if not gpu:
+        if numpy is None:
+            raise RuntimeError("this command needs NumPy: pip install numpy")
+        return numpy, "NumPy (CPU)"
     if _BACKEND is not None:
         return _BACKEND
     if os.environ.get("ELF_ACCEL") == "numpy":
@@ -73,7 +80,7 @@ def get_backend():
         return _BACKEND
     if not HAVE_CUPY:
         raise RuntimeError("--gpu needs CuPy and an NVIDIA GPU. Install CuPy for CUDA 12 with:\n"
-                           "    pip install cupy-cuda12x")
+                           "    pip install \"cupy-cuda12x[ctk]\"")
     try:
         count = cupy.cuda.runtime.getDeviceCount()
         props = cupy.cuda.runtime.getDeviceProperties(0)
@@ -357,6 +364,238 @@ def swap_sweep_gpu(puzzle, program, time_limit=600.0, log=None, progress=None, e
             log(f"{puzzle.id}: {len(best)} -> {len(prog)}")
         best = prog
         info["improvements"] += 1
+        restart = True
+        info["complete"] = False
+    info["end"] = len(best)
+    info["seconds"] = time.time() - t0
+    return best, info
+
+
+def _y_pair_partners(g, y1, y2, lost):
+    """Extra partner arrays for rows that add two new values y1 and y2.
+
+    Args:
+        g (_Graph): Recipe graph.
+        y1 (array): (R,) first new values.
+        y2 (array): (R,) second new values.
+        lost (array): (R, n) bool, lost value columns per row.
+
+    Returns:
+        list[array]: Partner arrays for _Graph.close (both values' own partners,
+        plus v = y1 op y2 mapped to the always-available column).
+    """
+    xp = g.xp
+    vals = xp.asarray(g.values, dtype=xp.int64)[None, :]
+    a, b = y1[:, None], y2[:, None]
+    hi, lo = xp.maximum(a, b), xp.minimum(a, b)
+    both = (vals == a + b) | (vals == hi - lo) | ((hi % lo == 0) & (vals == hi // lo))
+    small = (a <= 3_037_000_499) & (b <= 3_037_000_499)
+    both |= small & (vals == a * b)
+    return g.partners(y1, lost) + g.partners(y2, lost) + [xp.where(both & lost, g.n, -1)]
+
+
+def _buildable_with(y, S, table, extra):
+    """True if y is one instruction from S, or from S plus one extra value.
+
+    Args:
+        y (int): Candidate value.
+        S (set[int]): Available program/starting values.
+        table (dict[int, list[tuple[int, int]]]): From swap.derivation_table.
+        extra (int): One more available value (the first new value).
+
+    Returns:
+        bool: Whether y can be built.
+    """
+    if _buildable(y, S, table):
+        return True
+    e = extra
+    if y in (2 * e, e * e) or y == 1:
+        return True
+    return ((y - e) in S or (e - y) in S or (y + e) in S or (y % e == 0 and y // e in S)
+            or (e % y == 0 and e // y in S) or (y * e) in S)
+
+
+def swap3_sweep(puzzle, program, time_limit=900.0, window=12, gpu=False, log=None,
+                progress=None, every=30.0, chunk=1024, rows_per_batch=8192):
+    """Restricted three-for-two swaps (also finds three-for-one and three-for-zero).
+
+    Removes three helpers that lie within `window` consecutive helpers, then
+    looks for at most two new values that make every lost value buildable again:
+    the first new value must make the earliest lost value one step away, the
+    second the earliest value still lost after the first; both must be buildable
+    from the remaining values (the second may also use the first). Every hit is
+    rebuilt and validated by the CPU code. This is a restricted search, not a proof.
+
+    Args:
+        puzzle (Puzzle): The puzzle.
+        program (list[list]): A valid program.
+        time_limit (float): Seconds to spend.
+        window (int): Helpers in a triple lie within this many consecutive helpers.
+        gpu (bool): CuPy on the GPU (True) or NumPy on the CPU (False).
+        log (callable | None): Called with a message on every improvement.
+        progress (callable | None): Called with status messages while it runs.
+        every (float): Seconds between progress messages.
+        chunk (int): Triples processed per batch.
+        rows_per_batch (int): Candidate rows checked per batch.
+
+    Returns:
+        tuple[list[list], dict]: (best valid program, info with keys start, end,
+        triples_checked, triples_total, improvements, complete (every triple in the
+        window tried), reg_rejects, seconds, backend, rows1 and rows2 (candidate rows
+        tested for the first and second new value)).
+    """
+    xp, name = get_backend(gpu)
+    t0 = time.time()
+    t_end = t0 + time_limit
+    starts_l = list(puzzle.starting_values)
+    starts = set(starts_l)
+    targets = set(puzzle.targets)
+    limit = puzzle.value_limit
+    best = program
+    info = {"start": len(program), "end": len(program), "triples_checked": 0,
+            "triples_total": 0, "improvements": 0, "complete": False, "reg_rejects": 0,
+            "seconds": 0.0, "backend": name, "rows1": 0, "rows2": 0}
+    host = (lambda a: a.get()) if hasattr(xp, "asnumpy") else (lambda a: a)
+    skip = set()
+    restart = True
+    while restart and time.time() < t_end:
+        restart = False
+        cur = [v for v in _values(puzzle, best) if v not in starts]
+        table = derivation_table(starts | set(cur), limit)
+        g = _Graph(xp, starts_l, cur, table)
+        n, ns = g.n, g.ns
+        H = [ns + k for k, v in enumerate(cur) if v not in targets]
+        triples = [(H[a], H[b], H[c]) for a in range(len(H))
+                   for b in range(a + 1, min(a + window, len(H)))
+                   for c in range(b + 1, min(a + window, len(H)))]
+        info["triples_total"] = len(triples)
+        if progress:
+            progress(f"{puzzle.id}: three-for-two, {len(best)} instructions, "
+                     f"{len(triples):,} triples (window {window}) [{name}]")
+        next_report = time.time() + every
+        prog_cols = xp.zeros(n + 1, dtype=bool)
+        prog_cols[ns:n] = True
+        found = None
+        done = 0
+        for c0 in range(0, len(triples), chunk):
+            now = time.time()
+            if now > t_end:
+                break
+            if progress and now >= next_report:
+                progress(f"{puzzle.id}: {done:,}/{len(triples):,} triples "
+                         f"({100 * done // max(len(triples), 1)}%), {now - t0:.0f}s")
+                next_report = now + every
+            batch = triples[c0:c0 + chunk]
+            B = len(batch)
+            ta = xp.asarray(batch, dtype=xp.int64)
+            rows = xp.arange(B)
+            blocked = xp.zeros((B, n + 1), dtype=bool)
+            for k in range(3):
+                blocked[rows, ta[:, k]] = True
+            alive = xp.zeros((B, n + 1), dtype=bool)
+            alive[:, :ns] = True
+            alive[:, n] = True
+            alive = g.close(alive, blocked)
+            lost = (~alive) & prog_cols[None, :] & ~blocked
+            alive_h, lost_h = host(alive)[:, :n], host(lost)[:, :n]
+            done += B
+            info["triples_checked"] += B
+            # stage 1: first new value y1 (or nothing at all)
+            r1, y1s = [], []
+            for r in range(B):
+                lc = lost_h[r].nonzero()[0]
+                key = batch[r]
+                if len(lc) == 0:
+                    if (key, None, None) not in skip:
+                        found = (key, None, None)
+                        break
+                    continue
+                S = {g.values[k] for k in alive_h[r].nonzero()[0]}
+                removed = {g.values[c] for c in key}
+                for y in _backward(S, g.values[int(lc[0])], limit):
+                    if y not in removed and _buildable(y, S, table):
+                        r1.append(r)
+                        y1s.append(y)
+            info["rows1"] += len(y1s)
+            if found:
+                break
+            # stage 2: close with y1; then the second new value y2
+            for s0 in range(0, len(y1s), rows_per_batch):
+                rp = xp.asarray(r1[s0:s0 + rows_per_batch], dtype=xp.int64)
+                yv = xp.asarray(y1s[s0:s0 + rows_per_batch], dtype=xp.int64)
+                lost_r = lost[rp][:, :n]
+                a1 = g.close(alive[rp].copy(), blocked[rp], g.partners(yv, lost_r))
+                still = lost_r & ~a1[:, :n]
+                done1 = host(~still.any(axis=1))
+                still_h, a1_h = host(still), host(a1)[:, :n]
+                r2, y1b, y2s = [], [], []
+                for q in range(len(done1)):
+                    r = r1[s0 + q]
+                    key, y1 = batch[r], y1s[s0 + q]
+                    if done1[q]:
+                        if (key, y1, None) not in skip:
+                            found = (key, y1, None)
+                            break
+                        continue
+                    lc = still_h[q].nonzero()[0]
+                    S2 = {g.values[k] for k in a1_h[q].nonzero()[0]}
+                    removed = {g.values[c] for c in key}
+                    for y2 in _backward(S2 | {y1}, g.values[int(lc[0])], limit):
+                        if y2 != y1 and y2 not in removed and _buildable_with(y2, S2, table, y1):
+                            r2.append(q)
+                            y1b.append(y1)
+                            y2s.append(y2)
+                info["rows2"] += len(y2s)
+                if found:
+                    break
+                for u0 in range(0, len(y2s), rows_per_batch):
+                    qq = r2[u0:u0 + rows_per_batch]
+                    qi = xp.asarray(qq, dtype=xp.int64)
+                    base = rp[qi]
+                    l2 = lost[base][:, :n]
+                    v1 = xp.asarray(y1b[u0:u0 + rows_per_batch], dtype=xp.int64)
+                    v2 = xp.asarray(y2s[u0:u0 + rows_per_batch], dtype=xp.int64)
+                    a2 = g.close(alive[base].copy(), blocked[base], _y_pair_partners(g, v1, v2, l2))
+                    ok = host((~(l2 & ~a2[:, :n]).any(axis=1)).nonzero()[0])
+                    for h in ok.tolist():
+                        q = qq[h]
+                        key = batch[r1[s0 + q]]
+                        cand = (key, y1b[u0 + h], y2s[u0 + h])
+                        if cand not in skip:
+                            found = cand
+                            break
+                    if found:
+                        break
+                if found:
+                    break
+            if found:
+                break
+        else:
+            info["complete"] = True
+        if found is None:
+            break
+        # rebuild and validate with the CPU code
+        key, y1, y2 = found
+        drop = {c - ns for c in key}
+        k0 = min(drop)
+        prefix = cur[:k0]
+        rest = [v for k, v in enumerate(cur) if k > k0 and k not in drop]
+        kept, S, lost_list = _reach(rest, starts | set(prefix))
+        kept = prefix + kept
+        new = [y for y in (y1, y2) if y is not None]
+        tail = _complete(S, new + lost_list)       # orders new and rebuilt values
+        prog = lower(puzzle, kept + tail) if tail is not None else None
+        if prog is None or not is_valid(puzzle, prog) or len(prog) >= len(best):
+            info["reg_rejects"] += prog is None
+            skip.add(found)
+            restart = True
+            info["complete"] = False
+            continue
+        if log:
+            log(f"{puzzle.id}: {len(best)} -> {len(prog)} (three-for-{len(new)})")
+        best = prog
+        info["improvements"] += 1
+        skip = set()
         restart = True
         info["complete"] = False
     info["end"] = len(best)

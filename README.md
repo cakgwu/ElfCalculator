@@ -1,7 +1,7 @@
-# ElfCalculator V1.7.12
+# ElfCalculator V1.7.13
 
 Solver toolkit for Kaggle **Santa 2026 – The Elf Calculator**.
-Pure Python 3.10+ standard library. Optional packages: `scipy` for `recombine` (and the recombination step of `focus`): `pip install scipy`; CuPy for `swap --gpu` on an NVIDIA GPU: `pip install cupy-cuda12x`.
+Pure Python 3.10+ standard library. Optional packages: `scipy` for `recombine` (and the recombination step of `focus`): `pip install scipy`; CuPy for `--gpu` (`swap`, `swap3`) on an NVIDIA GPU: `pip install "cupy-cuda12x[ctk]"` (the `[ctk]` extra brings NVIDIA's CUDA libraries, including NVRTC and cuBLAS, which CuPy needs).
 
 ## 1. Problem
 
@@ -44,6 +44,7 @@ The run configurations appear in the PyCharm toolbar:
 | 12 Focus worst 50 | `python main.py focus "pub/**/*.csv" --worst 50 --seconds 600` |
 | 13 LNS worst 100 | `python main.py lns --worst 100 --seconds 600` |
 | 14 Swap sweep (all puzzles) | `python main.py swap` |
+| 15 Three-for-two sweep | `python main.py swap3` |
 
 ## 3. Workflow
 
@@ -61,7 +62,8 @@ The run configurations appear in the PyCharm toolbar:
 11. **Focus.** `focus "pub/**/*.csv" --worst 50 --seconds 600` spends a large budget on each of the worst puzzles. Every round: a fresh construction with a new seed (its values join the puzzle's value bank even if it is longer), recombination over the bank plus new helpers, then `reopt` with a window that grows by round. Saves after every puzzle; Ctrl+C stops safely. Meant for overnight runs.
 12. **LNS.** `lns --worst 100 --seconds 600` runs a large neighborhood search with sideways moves. A move removes k nearby helper values (k = 1 is a one-helper swap), keeps the later values, and adds as few new helpers as possible so everything is derivable again (one helper exhaustively, two by sampling). Shorter results are always kept, equal-length ones with probability `--sideways` (0.3), and after `--stall` moves without progress a kick inserts shared helpers (each serving two or more targets) so the search can leave a local optimum. Every state must fit in 48 registers. The other tools accept only strictly shorter programs and stop at the first local optimum; LNS walks across plateaus. Change `--seed` for a different search path.
 13. **Swap.** `swap` tries every two-for-one helper swap: for each pair of helper values it removes both, collects every later value that can no longer be built, and searches all candidates for one new value that makes them buildable again. A hit shortens the program by one and the sweep restarts on the shorter program. A derivation table (every value one instruction from the program's values, with its operands) is built once per program, so each candidate check is a lookup. A sweep that finishes with no hit proves that no two-for-one swap exists and is recorded in `results/proofs.json`; reruns skip those puzzles unless `--redo` is given. Puzzles are processed most overhead (length − lower bound) first. With `--gpu` the same exhaustive sweep runs batched on an NVIDIA GPU (elfcalc/accel.py, needs CuPy): the program's recipe graph is built once, then thousands of helper pairs, and all their replacement candidates, are checked at once with matrix operations; every hit is still rebuilt and validated by the CPU code. Without `--gpu` nothing changes. Each worker prints a line when it starts a puzzle and every `--progress` seconds while it sweeps (default 30; 0 prints only results). About 15 s for a 100-instruction program and 1.5 min for 185 instructions.
-14. **Practice data.** `solve --puzzles data/practice_puzzles.csv --store results/practice.json --out submissions/practice.csv`, then `stats` with the same paths. Reports instructions vs. `lower_bound` by family and tier.
+14. **Swap3.** `swap3` removes three helpers that lie within `--window` consecutive helpers (default 12, about 8,000 triples for a 185-instruction program) and looks for at most two new values that make every lost value buildable again: the first must make the earliest lost value one step away, the second the earliest value still lost; both must be buildable from the remaining values (the second may use the first). Three-for-one and three-for-zero hits are found too. It runs batched on NumPy (CPU) by default, or on CuPy with `--gpu`; hits are rebuilt and validated by the CPU code. Restricted search, not a proof; completed sweeps are recorded with their window in `results/proofs.json` and skipped on reruns unless `--redo`.
+15. **Practice data.** `solve --puzzles data/practice_puzzles.csv --store results/practice.json --out submissions/practice.csv`, then `stats` with the same paths. Reports instructions vs. `lower_bound` by family and tier.
 
 The store `results/best_programs.json` only ever accepts a program that is valid **and** shorter. Runs are safe to interrupt. Progress is saved every 25 puzzles and on exit.
 
@@ -110,7 +112,7 @@ elfcalc/exact.py     Exact search on helper counts (optimality proofs, lower bou
 elfcalc/focus.py     Long multi-method run on one puzzle (fresh build, recombine, reopt)
 elfcalc/lns.py       Large neighborhood search with sideways moves and kicks
 elfcalc/swap.py      Exhaustive two-for-one helper swaps with a reusable derivation table
-elfcalc/accel.py     Batched swap sweep for --gpu (CuPy; NumPy test backend with ELF_ACCEL=numpy)
+elfcalc/accel.py     Batched swap sweeps: swap --gpu (two-for-one) and swap3 (three-for-two), CuPy or NumPy
 elfcalc/factor.py    Prime factorization (Miller-Rabin, Pollard rho)
 elfcalc/generator.py Synthetic puzzles for testing without data
 tests/               unittest suite
@@ -265,3 +267,4 @@ The hidden-atom pattern described in the forum (targets m·a·b + e built on a f
 - **V1.7.10** – `swap` prints progress while it runs: each worker reports when it starts a puzzle (instructions and pairs) and every `--progress` seconds (default 30) how many pairs it has tried, plus any swap it finds. Before, a line appeared only when a whole puzzle finished, which can take several minutes.
 - **V1.7.11** – Braille spinner (⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏) on every long wait (elfcalc/spinner.py): all multi-worker commands (solve, polish, reopt, recombine, exact, focus, lns, swap) show the command, jobs done and elapsed time while they wait; reading program files (recombine, focus), merge, validate and gap show it too. Result and progress lines print cleanly above it. It appears only on an interactive console (not when output goes to a file, or on Kaggle), falls back to | / - \ if the console cannot show braille, and is turned off with the environment variable ELF_NO_SPINNER=1. One new unit test (27 in total).
 - **V1.7.12** – `swap --gpu`: the exhaustive two-for-one sweep batched on an NVIDIA GPU (elfcalc/accel.py, CuPy: `pip install cupy-cuda12x`). The program's recipe graph (every way each value is made from the others) is built once; then, for thousands of helper pairs at a time, one matrix product per round marks what stays buildable, and all replacement candidates for all pairs are tested together the same way. Hits are rebuilt and validated by the unchanged CPU code, and a hit that needs more than 48 registers is skipped. Default (no `--gpu`) is unchanged. The same code runs on NumPy with the environment variable ELF_ACCEL=numpy, which is how it was tested here (no GPU available): identical results to the CPU sweep on every test program, and already 7–14× faster on the CPU (scored_0692: 96 s -> 14 s; scored_0183: 280 s -> 20 s). About 80% of the remaining time is array work, which the GPU takes over; the rest is Python candidate generation. One new unit test (28 in total).
+- **V1.7.13** – New `swap3` command: three-for-two helper swaps among nearby helpers (window of 12 consecutive helpers by default), batched on NumPy (CPU) or with `--gpu` on CuPy, sharing the recipe-graph engine of `swap --gpu`. Also catches three-for-one and three-for-zero. Measured here (CPU): scored_0496 in 11 s (3,685 triples, 60,448 candidate pairs), scored_0692 in 28 s (8,030 triples); no swaps on either. On a toy case it finds the shorter program where no two-for-one swap exists (unit test). `save_proof` stores extra fields (the window). PyCharm run configuration 15, one new unit test (29 in total).

@@ -16,6 +16,7 @@ Commands (run `python main.py <command> -h` for options):
   focus     long multi-method run on the worst puzzles from the gap report
   lns       large neighborhood search with sideways moves (walks across plateaus)
   swap      exhaustive two-for-one helper swaps (proves when none is left)
+  swap3     three-for-two swaps among nearby helpers (NumPy on CPU, or --gpu)
   demo      solve synthetic puzzles - no Kaggle data needed
 """
 import argparse
@@ -31,7 +32,7 @@ from math import gcd
 from multiprocessing import Pool
 
 from elfcalc import __version__
-from elfcalc.accel import get_backend, swap_sweep_gpu
+from elfcalc.accel import get_backend, swap3_sweep, swap_sweep_gpu
 from elfcalc.exact import exact
 from elfcalc.factor import fmt
 from elfcalc.focus import focus
@@ -1085,6 +1086,124 @@ def cmd_swap(a):
     _export(puzzles, store, a.out, a.sample)
 
 
+def _swap3_job(args):
+    """Run the three-for-two sweep on one puzzle in a worker process.
+
+    Args:
+        args (tuple): (puzzle, incumbent, seconds, window, gpu, progress interval
+            in seconds (0 = off)).
+
+    Returns:
+        tuple[str, list[list], dict]: Puzzle id, best program, info.
+    """
+    puzzle, inc, seconds, window, gpu, every = args
+
+    def say(msg):
+        """Print a progress line from the worker.
+
+        Args:
+            msg (str): Message.
+
+        Returns:
+            None
+        """
+        print(f"{clear_line()}    ... {msg}", flush=True)
+
+    prog, info = swap3_sweep(puzzle, inc, time_limit=seconds, window=window, gpu=gpu,
+                             log=say, progress=say if every > 0 else None,
+                             every=every or 30.0)
+    return puzzle.id, prog, info
+
+
+def cmd_swap3(a):
+    """`swap3`: three-for-two helper swaps among nearby helpers.
+
+    Puzzles already swept at their current length with at least this window
+    (recorded in the proofs file) are skipped unless --redo is given.
+
+    Args:
+        a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, proofs,
+            ids, worst, seconds, workers, window, gpu, redo, progress).
+
+    Returns:
+        None
+    """
+    try:
+        _, backend = get_backend(a.gpu)
+    except RuntimeError as e:
+        sys.exit(str(e))
+    puzzles = load_puzzles(a.puzzles)
+    store = BestStore(a.store)
+    by_id = {p.id: p for p in puzzles}
+    proofs = load_proofs(a.proofs)
+    if a.ids:
+        want = set(a.ids.split(","))
+        todo = [p for p in puzzles if p.id in want and p.id in store.programs]
+    else:
+        have = [p for p in puzzles if p.id in store.programs]
+        todo = sorted(have, key=lambda p: -(len(store.programs[p.id]) - p.trivial_lower_bound))
+        todo = todo[:a.worst]
+    if not a.redo:
+        def swept(p):
+            """Whether a puzzle was already swept at its length with at least this window.
+
+            Args:
+                p (Puzzle): The puzzle.
+
+            Returns:
+                bool: True to skip it.
+            """
+            rec = proofs.get(p.id, {}).get("swap3", {})
+            return (rec.get("length") == len(store.programs[p.id])
+                    and int(rec.get("window", 0)) >= a.window)
+        skip = [p for p in todo if swept(p)]
+        todo = [p for p in todo if not swept(p)]
+        if skip:
+            print(f"skipping {len(skip)} puzzles already swept at their current length "
+                  f"(--redo to sweep again)")
+    if not todo:
+        print("nothing to sweep")
+        return
+    bk = store.backup("swap3")
+    if bk:
+        print(f"backup: {bk}")
+    before = store.total(puzzles)
+    print(f"ElfCalculator {__version__}: three-for-two sweep (window {a.window}) on {len(todo)} "
+          f"puzzles, up to {a.seconds:.0f}s each, {a.workers} worker(s), {backend}.")
+    print("  Stop safely with Ctrl+C, or create the file results\\STOP from another window")
+    jobs = [(p, store.programs[p.id], a.seconds, a.window, a.gpu, a.progress) for p in todo]
+    t0, done, improved, complete = time.time(), 0, 0, 0
+    pool = _start_pool(a.workers)
+    results = _results(pool, _swap3_job, jobs)
+    try:
+        for pid, prog, info in results:
+            done += 1
+            old = len(store.programs[pid])
+            tag = (f"{info['triples_checked']:,} triples, {info['rows2']:,} candidate pairs, "
+                   f"{info['seconds']:.0f}s" + ("" if info["complete"] else ", not finished"))
+            if store.offer(by_id[pid], prog):
+                improved += 1
+                print(f"  [{done}/{len(todo)}] {pid}: {old} -> {len(prog)}  ({tag})  "
+                      f"total={store.total(puzzles):,}", flush=True)
+            else:
+                print(f"  [{done}/{len(todo)}] {pid}: no swap ({tag})", flush=True)
+            if info["complete"]:
+                complete += 1
+                save_proof(a.proofs, pid, len(prog), "swap3",
+                           f"no three-for-two among {info['triples_total']} triples",
+                           window=a.window)
+            store.save()
+    except KeyboardInterrupt:
+        print("stopped - saving")
+    finally:
+        if pool:
+            pool.terminate()
+        store.save()
+    print(f"store total {before:,} -> {store.total(puzzles):,} ({improved} improved, "
+          f"{complete} swept to the end, {time.time() - t0:.0f}s)")
+    _export(puzzles, store, a.out, a.sample)
+
+
 def main(argv=None):
     """Command-line entry point.
 
@@ -1242,6 +1361,22 @@ def main(argv=None):
     s.add_argument("--gpu", action="store_true",
                    help="batched sweep on an NVIDIA GPU (needs: pip install cupy-cuda12x)")
     s.set_defaults(fn=cmd_swap)
+
+    s = sub.add_parser("swap3", help="three-for-two swaps among nearby helpers")
+    common(s)
+    s.add_argument("--proofs", default=D_PROOFS)
+    s.add_argument("--ids", help="comma-separated puzzle ids")
+    s.add_argument("--worst", type=int, default=1000,
+                   help="N puzzles with the most overhead (length - lower bound)")
+    s.add_argument("--seconds", type=float, default=900.0, help="time limit per puzzle")
+    s.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    s.add_argument("--window", type=int, default=12,
+                   help="the three helpers lie within this many consecutive helpers")
+    s.add_argument("--gpu", action="store_true", help="run on an NVIDIA GPU (CuPy)")
+    s.add_argument("--redo", action="store_true", help="sweep puzzles already swept again")
+    s.add_argument("--progress", type=float, default=30.0,
+                   help="seconds between progress lines per worker (0 = only results)")
+    s.set_defaults(fn=cmd_swap3)
 
     s = sub.add_parser("demo")
     s.add_argument("--n", type=int, default=20)

@@ -18,7 +18,7 @@ import elfcalc.accel as accel  # noqa: E402
 from elfcalc.exact import exact  # noqa: E402
 from elfcalc.factor import factorize, is_prime  # noqa: E402
 from elfcalc.gapreport import gap_rows, load_proofs, save_proof, worst_ids  # noqa: E402
-from elfcalc.lns import lns  # noqa: E402
+from elfcalc.lns import _complete, lns  # noqa: E402
 from elfcalc.spinner import Spinner, clear_line  # noqa: E402
 from elfcalc.swap import swap_sweep  # noqa: E402
 from elfcalc.generator import make_puzzles  # noqa: E402
@@ -316,6 +316,19 @@ class TestV175(unittest.TestCase):
                 os.environ.pop("ELF_ACCEL", None)
             else:
                 os.environ["ELF_ACCEL"] = old
+
+    @unittest.skipUnless(accel.numpy is not None, "numpy not installed")
+    def test_swap3_beats_two_for_one(self):
+        """Three helpers (6, 12, 36) replaced by two, where no two-for-one swap exists."""
+        p = P([2, 3], [1, 8, 14, 35])
+        p.value_limit = 10 ** 6
+        bad = lower(p, [6, 12, 36] + _complete({2, 3, 6, 12, 36}, [1, 8, 14, 35]))
+        self.assertEqual(len(bad), 7)
+        two, _ = swap_sweep(p, bad, time_limit=10)
+        self.assertEqual(len(two), 7)
+        three, info = accel.swap3_sweep(p, bad, time_limit=10, window=12)
+        self.assertEqual(len(three), 6)
+        self.assertTrue(validate_program(p, three).ok)
 
     def test_spinner_quiet_without_console(self):
         """Off a console the spinner draws nothing and write() prints plain lines."""

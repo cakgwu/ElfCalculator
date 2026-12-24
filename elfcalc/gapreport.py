@@ -74,23 +74,25 @@ def load_proofs(path):
         return json.load(f)
 
 
-def save_proof(path, pid, length, method, detail=""):
+def save_proof(path, pid, length, method, detail="", **extra):
     """Record that a puzzle's program cannot be shortened by a method.
 
     Args:
         path (str): JSON path (created if missing).
         pid (str): Puzzle id.
         length (int): Program length the proof applies to.
-        method (str): "exact" (true optimum) or "recombine" (no shorter program in
-            the value pool used).
+        method (str): "exact" (true optimum), "recombine" (no shorter program in
+            the value pool used), "swap" (no two-for-one swap) or "swap3" (no
+            three-for-two swap within the window).
         detail (str): Free-text note (pool size, depth searched, ...).
+        **extra: Further fields stored with the record (e.g. window=12).
 
     Returns:
         None
     """
     proofs = load_proofs(path)
     rec = proofs.get(pid, {})
-    rec[method] = {"length": length, "detail": detail}
+    rec[method] = {"length": length, "detail": detail, **extra}
     proofs[pid] = rec
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = path + ".tmp"
