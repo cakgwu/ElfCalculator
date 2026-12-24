@@ -14,6 +14,7 @@ from math import prod
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import main  # noqa: E402
+import elfcalc.accel as accel  # noqa: E402
 from elfcalc.exact import exact  # noqa: E402
 from elfcalc.factor import factorize, is_prime  # noqa: E402
 from elfcalc.gapreport import gap_rows, load_proofs, save_proof, worst_ids  # noqa: E402
@@ -294,6 +295,27 @@ class TestV175(unittest.TestCase):
         self.assertLess(len(prog), len(bad))
         self.assertTrue(validate_program(p, prog).ok)
         self.assertTrue(info["complete"])
+
+    @unittest.skipUnless(accel.numpy is not None, "numpy not installed")
+    def test_gpu_swap_matches_cpu(self):
+        """The batched (--gpu) sweep, run on the NumPy test backend, finds the same swap."""
+        old = os.environ.get("ELF_ACCEL")
+        os.environ["ELF_ACCEL"] = "numpy"
+        accel._BACKEND = None
+        try:
+            p = P([2, 3], [10, 15])
+            bad = lower(p, [4, 6, 10, 9, 15])
+            cpu, ci = swap_sweep(p, bad, time_limit=10)
+            gpu, gi = accel.swap_sweep_gpu(p, bad, time_limit=10)
+            self.assertEqual(len(gpu), len(cpu))
+            self.assertTrue(validate_program(p, gpu).ok)
+            self.assertTrue(gi["complete"])
+        finally:
+            accel._BACKEND = None
+            if old is None:
+                os.environ.pop("ELF_ACCEL", None)
+            else:
+                os.environ["ELF_ACCEL"] = old
 
     def test_spinner_quiet_without_console(self):
         """Off a console the spinner draws nothing and write() prints plain lines."""

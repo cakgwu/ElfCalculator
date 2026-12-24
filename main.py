@@ -31,6 +31,7 @@ from math import gcd
 from multiprocessing import Pool
 
 from elfcalc import __version__
+from elfcalc.accel import get_backend, swap_sweep_gpu
 from elfcalc.exact import exact
 from elfcalc.factor import fmt
 from elfcalc.focus import focus
@@ -980,12 +981,13 @@ def _swap_job(args):
     puzzle is still being swept.
 
     Args:
-        args (tuple): (puzzle, incumbent, seconds, progress interval in seconds; 0 = off).
+        args (tuple): (puzzle, incumbent, seconds, progress interval in seconds
+            (0 = off), gpu (True for the batched GPU sweep)).
 
     Returns:
         tuple[str, list[list], dict]: Puzzle id, best program, info.
     """
-    puzzle, inc, seconds, every = args
+    puzzle, inc, seconds, every, gpu = args
 
     def say(msg):
         """Print a progress line from the worker.
@@ -998,8 +1000,9 @@ def _swap_job(args):
         """
         print(f"{clear_line()}    ... {msg}", flush=True)
 
-    prog, info = swap_sweep(puzzle, inc, time_limit=seconds, log=say,
-                            progress=say if every > 0 else None, every=every or 30.0)
+    sweep = swap_sweep_gpu if gpu else swap_sweep
+    prog, info = sweep(puzzle, inc, time_limit=seconds, log=say,
+                       progress=say if every > 0 else None, every=every or 30.0)
     return puzzle.id, prog, info
 
 
@@ -1011,11 +1014,17 @@ def cmd_swap(a):
 
     Args:
         a (argparse.Namespace): Parsed arguments (puzzles, store, out, sample, proofs,
-            ids, worst, seconds, workers, redo, progress).
+            ids, worst, seconds, workers, redo, progress, gpu).
 
     Returns:
         None
     """
+    if a.gpu:
+        try:
+            _, backend = get_backend()
+        except RuntimeError as e:
+            sys.exit(str(e))
+        print(f"GPU mode: {backend}")
     puzzles = load_puzzles(a.puzzles)
     store = BestStore(a.store)
     by_id = {p.id: p for p in puzzles}
@@ -1044,7 +1053,7 @@ def cmd_swap(a):
     print(f"ElfCalculator {__version__}: two-for-one swap sweep on {len(todo)} puzzles "
           f"(most overhead first), up to {a.seconds:.0f}s each, {a.workers} worker(s).")
     print("  Stop safely with Ctrl+C, or create the file results\\STOP from another window")
-    jobs = [(p, store.programs[p.id], a.seconds, a.progress) for p in todo]
+    jobs = [(p, store.programs[p.id], a.seconds, a.progress, a.gpu) for p in todo]
     t0, done, improved, complete = time.time(), 0, 0, 0
     pool = _start_pool(a.workers)
     results = _results(pool, _swap_job, jobs)
@@ -1230,6 +1239,8 @@ def main(argv=None):
     s.add_argument("--redo", action="store_true", help="sweep puzzles already swept again")
     s.add_argument("--progress", type=float, default=30.0,
                    help="seconds between progress lines per worker (0 = only results)")
+    s.add_argument("--gpu", action="store_true",
+                   help="batched sweep on an NVIDIA GPU (needs: pip install cupy-cuda12x)")
     s.set_defaults(fn=cmd_swap)
 
     s = sub.add_parser("demo")
